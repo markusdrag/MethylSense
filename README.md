@@ -31,7 +31,7 @@ In practice, the pipeline handles four jobs:
 3. **Diagnose new, unseen samples.** Once you pick a winning model, MethylSense applies it to new patient samples and reports a class prediction, a probability for every group and a confidence flag so uncertain calls are handed to a human instead of guessed blindly.
 4. **Generate publication-ready reports and figures.** You get interactive HTML reports plus ROC curves, confusion matrices, CpG-level profiles with Ensembl-style chromosome rulers and gene tracks, UMAP and PCA embeddings, marker stability plots and pre-analytical quality control.
 
-MethylSense was originally built to diagnose *Aspergillus fumigatus* infection in birds from host cell-free DNA methylation, where it reached about 92% accuracy in Monte Carlo cross-validation ([Drag et al., 2025](https://doi.org/10.1128/jcm.01054-25)).
+MethylSense was originally built to diagnose *Aspergillus fumigatus* infection in birds from host cell-free DNA methylation, where it reached about 92% accuracy in Monte Carlo cross-validation ([Drag et al., 2026](https://doi.org/10.1128/jcm.01054-25)).
 
 <img src="logos/methylsense_workflow_simple.svg" alt="MethylSense workflow" style="max-width: 700px; width: 100%; height: auto;">
 
@@ -647,7 +647,7 @@ Coverage is `numCs + numTs`. This equals column 10 unless column 14 holds other 
 
 Shortcuts for `--models`: `all` (every model), `fast` (knn, lda, glmnet, nb, logreg), `interpretable` (glmnet, lda, nb, logreg) and `biomarker` (xgboost, rf, glmnet, ranger, svm).
 
-Example matching Drag et al. (2025):
+Example matching Drag et al. (2026):
 
 ```bash
 Rscript MethylSense_analysis.R \
@@ -750,7 +750,7 @@ Rscript MethylSense_analysis.R \
 | `--group_colors` | auto | Group colours |
 | `--blind_paths` | off | Hide folder paths in the report |
 
-Example matching Drag et al. (2025):
+Example matching Drag et al. (2026):
 
 ```bash
 Rscript MethylSense_reviewer.R \
@@ -893,7 +893,7 @@ Both serum and plasma work. Serum was used in the original study and often yield
 </details>
 
 <details>
-<summary><b>Sample processing used in Drag et al. (2025)</b></summary>
+<summary><b>Sample processing used in Drag et al. (2026)</b></summary>
 
 | Step | Specification |
 |------|---------------|
@@ -970,7 +970,7 @@ When any script starts, it prints the MethylSense package version (matching the 
 
 If you use MethylSense in your research, please cite:
 
-> Drag MH, Hvilsom C, Poulsen LL, Jensen HE, Tahas SA, Leineweber C, Cray C, Bertelsen MF, Bojesen AM. MethylSense: high accuracy machine learning-based diagnostics for Aspergillus fumigatus infection in chickens using host cell-free DNA methylation and Nanopore sequencing. J Clin Microbiol 0:e01054-25. https://doi.org/10.1128/jcm.01054-25
+> Drag MH, Hvilsom C, Poulsen LL, Jensen HE, Tahas SA, Leineweber C, Cray C, Bertelsen MF, Bojesen AM. MethylSense: high accuracy machine learning-based diagnostics for Aspergillus fumigatus infection in chickens using host cell-free DNA methylation and Nanopore sequencing. J Clin Microbiol. 2026;0:e01054-25. https://doi.org/10.1128/jcm.01054-25
 
 ---
 
