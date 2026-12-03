@@ -8,8 +8,8 @@
 #          saved object against the raw files site by site.
 #
 # Author: Markus Hodal Drag
-# Version: 6.1.4
-# Release Date: 2026-11-12
+# Version: 6.1.6
+# Release Date: 2026-12-03
 # GitHub: https://github.com/markusdrag/MethylSense
 #
 # Citation:
@@ -20,37 +20,10 @@
 #   methylation and Nanopore sequencing. J Clin Microbiol 0:e01054-25.
 #   https://doi.org/10.1128/jcm.01054-25
 #
-# Version history:
-#   6.1.4 (2026-11-12)
-#     - --traditional keeps the first count when a chromosome and start is
-#       repeated, and also writes the legacy nonD files. The default load still
-#       adds differing counts together.
-#   6.1.3 (2026-11-12)
-#     - --write_nond writes a legacy 8-column nonD file per sample. freqC is the
-#       methylated percent from column 12. A repeated chromosome and start keeps
-#       the first row. The files are not read back.
-#   6.1.2 (2026-11-12)
-#     - Repeated rows for the same chromosome, start and strand are collapsed.
-#       Identical copies are kept once. Rows with different counts are added.
-#   6.1.1 (2026-11-12)
-#     - --min_coverage may be 0, which keeps CpG sites with no reads.
-#   6.1.0 (2026-11-12)
-#     - bedMethyl files are read directly. No intermediate _CpG_nonD.txt files are
-#       written or read, so stale converted files can no longer enter a run.
-#     - Methylated count is modkit column 12 (Nmod), unmethylated count is column
-#       13 (Ncanonical). Each file must confirm this through its own column 11
-#       (percent or fraction modified), or the run stops.
-#     - Built-in QC: the saved .qs2 is read back from disk and compared with every
-#       site of every raw bedMethyl file. Results go to _load_QC.csv and
-#       _load_QC_report.txt. A failing object is renamed _QC_FAILED.qs2.
-#     - Rows are filtered to one modification code (--mod_code, default auto).
-#     - Duplicate sites, missing files and unreadable files stop the run.
-#     - --force_convert is accepted and ignored.
-#     - Script paths that contain spaces now work.
 # ================================================================================
 
-SCRIPT_VERSION <- "6.1.4"
-SCRIPT_DATE <- "2026-11-12"
+SCRIPT_VERSION <- "6.1.6"
+SCRIPT_DATE <- "2026-12-03"
 
 suppressPackageStartupMessages({
   library(optparse)
@@ -79,6 +52,16 @@ if (length(qs_io_hit) == 0L) {
   stop("Cannot find MethylSense_qs_io.R next to this script or in the parent directory.")
 }
 source(normalizePath(qs_io_hit[1]))
+
+ver_candidates <- c(
+  file.path(script_dir_qs, "MethylSense_version.R"),
+  file.path(script_dir_qs, "..", "MethylSense_version.R")
+)
+ver_hit <- ver_candidates[file.exists(ver_candidates)]
+if (length(ver_hit) == 0L) {
+  stop("Cannot find MethylSense_version.R next to this script or in the parent directory.")
+}
+source(normalizePath(ver_hit[1]))
 
 # ================================================================================
 # COMMAND LINE INTERFACE
@@ -174,7 +157,7 @@ option_list <- list(
       "These nonD files are not read back."
     )
   ),
-  make_option("--traditional",
+  make_option("--keep_first",
     action = "store_true",
     default = FALSE,
     help = paste(
@@ -198,7 +181,7 @@ parser <- OptionParser(
 )
 
 opt <- parse_args(parser)
-if (isTRUE(opt$traditional)) opt$write_nond <- TRUE
+if (isTRUE(opt$keep_first)) opt$write_nond <- TRUE
 
 if (is.null(opt$species) || is.null(opt$sample_sheet) ||
   is.null(opt$bed_dir) || is.null(opt$output_dir)) {
@@ -385,6 +368,7 @@ collapse_bed_sites <- function(bed) {
   sites_summed <- nrow(bed[, .N, by = keys][N > 1L])
   if (sites_summed > 0L) {
     bed <- bed[, .(
+      end = as.integer(end[1L]),
       n_valid = sum(as.numeric(n_valid)),
       n_mod = sum(as.numeric(n_mod)),
       n_canonical = sum(as.numeric(n_canonical)),
@@ -472,7 +456,8 @@ cat("                                                                           
 cat("================================================================================\n")
 cat("                      Data preprocessing pipeline                              \n")
 cat("================================================================================\n")
-cat(paste("Version:", SCRIPT_VERSION, "|", "Release Date:", SCRIPT_DATE, "\n"))
+cat(paste0("MethylSense ", METHYLSENSE_VERSION, " (", METHYLSENSE_VERSION_DATE, ")\n"))
+cat(paste0("MethylSense_load_data.R ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")\n"))
 cat(paste("Start Time:", format(Sys.time(), "%Y-%m-%d %H:%M:%S"), "\n"))
 cat(paste("Working Directory:", getwd(), "\n"))
 cat(paste("R Version:", R.version.string, "\n"))
@@ -659,17 +644,17 @@ build_sample <- function(i) {
         nond_zero_dropped <- nond$zero_coverage_dropped
       }
 
-      if (isTRUE(opt$traditional)) {
+      if (isTRUE(opt$keep_first)) {
         kept <- keep_first_chr_start(bed, opt$min_coverage)
         bed <- kept$bed
-        traditional_dropped <- kept$rows_dropped
+        first_row_dropped <- kept$rows_dropped
         bed[, coverage := n_mod + n_canonical]
         rows_zero_coverage <- nond_zero_dropped
         if (is.na(rows_zero_coverage)) rows_zero_coverage <- sum(bed$coverage == 0)
         rows_below_min <- 0L
         collapsed <- list(rows_exact_duplicate = 0L, sites_summed = 0L)
       } else {
-        traditional_dropped <- 0L
+        first_row_dropped <- 0L
         collapsed <- collapse_bed_sites(bed)
         bed <- collapsed$bed
         bed[, coverage := n_mod + n_canonical]
@@ -679,10 +664,20 @@ build_sample <- function(i) {
       }
       if (nrow(bed) == 0L) stop("no sites left after the coverage filter")
 
+      # bedMethyl start is 0-based and end is exclusive. methylRaw and the
+      # BED windows are 1-based and closed, so a single modified base is
+      # stored with start and end equal to the 1-based position.
+      start_1based <- as.integer(bed$start) + 1L
+      end_1based <- if ("end" %in% names(bed)) as.integer(bed[["end"]]) else integer(0)
+      if (length(end_1based) != length(start_1based)) {
+        end_1based <- rep(NA_integer_, length(start_1based))
+      }
+      bad_end <- is.na(end_1based) | end_1based < start_1based
+      end_1based[bad_end] <- start_1based[bad_end]
       df <- data.frame(
         chr = bed$chr,
-        start = as.integer(bed$start),
-        end = as.integer(bed$start) + 1L,
+        start = start_1based,
+        end = end_1based,
         strand = bed$strand,
         coverage = as.integer(bed$coverage),
         numCs = as.integer(bed$n_mod),
@@ -719,7 +714,7 @@ build_sample <- function(i) {
         rows_below_min_coverage = rows_below_min,
         rows_exact_duplicate = collapsed$rows_exact_duplicate,
         sites_summed = collapsed$sites_summed,
-        traditional_dropped = traditional_dropped,
+        first_row_dropped = first_row_dropped,
         nond_sites = nond_sites,
         nond_chrbase_dropped = nond_chrbase_dropped,
         nond_zero_dropped = nond_zero_dropped,
@@ -849,13 +844,14 @@ verify_sample <- function(k) {
       raw <- read_bedmethyl(bed_paths[k])$bed
       raw <- raw[code == want_code]
       raw[, strand := methylkit_strand(strand)]
-      if (isTRUE(opt$traditional)) {
+      if (isTRUE(opt$keep_first)) {
         raw <- keep_first_chr_start(raw, opt$min_coverage)$bed
       } else {
         raw <- collapse_bed_sites(raw)$bed
         raw <- raw[(n_mod + n_canonical) >= opt$min_coverage]
       }
       raw <- raw[, .(chr, start, strand, n_mod, n_canonical)]
+      raw[, start := as.integer(start) + 1L]
 
       m <- merge(got, raw, by = c("chr", "start", "strand"), all = TRUE)
       in_both <- m[!is.na(numCs) & !is.na(n_mod)]
@@ -868,7 +864,7 @@ verify_sample <- function(k) {
         qc_sites_expected_from_bed = nrow(raw),
         qc_sites_only_in_object = sum(is.na(m$n_mod)),
         qc_sites_only_in_bed = sum(is.na(m$numCs)),
-        qc_end_is_start_plus_1 = mean(got$end == got$start + 1L),
+        qc_cpg_is_1based = mean(got$start == got$end),
         qc_coverage_is_numCs_plus_numTs = mean(got$coverage == got$numCs + got$numTs),
         qc_numCs_equals_Nmod = mean(in_both$numCs == in_both$n_mod),
         qc_numTs_equals_Ncanonical = mean(in_both$numTs == in_both$n_canonical),
@@ -902,7 +898,7 @@ fail_reason <- function(r) {
   if (r$qc_sites_only_in_object > 0) why <- c(why, "sites in object that are not in the bedMethyl file")
   if (r$qc_sites_only_in_bed > 0) why <- c(why, "bedMethyl sites missing from object")
   if (r$qc_sites_in_object != r$sites_loaded) why <- c(why, "site count changed after saving")
-  if (r$qc_end_is_start_plus_1 < 1) why <- c(why, "end is not start + 1")
+  if (r$qc_cpg_is_1based < 1) why <- c(why, "CpG is not stored on its 1-based position")
   if (r$qc_coverage_is_numCs_plus_numTs < 1) why <- c(why, "coverage is not numCs + numTs")
   if (r$qc_numCs_equals_Nmod < 1) why <- c(why, "numCs differs from Nmod")
   if (r$qc_numTs_equals_Ncanonical < 1) why <- c(why, "numTs differs from Ncanonical")
@@ -930,10 +926,10 @@ warn_reason <- function(r, cohort_median, cohort_mad) {
       ifelse(r$sites_summed == 1, "site had", "sites had")
     ))
   }
-  if (!is.na(r$traditional_dropped) && r$traditional_dropped > 0) {
+  if (!is.na(r$first_row_dropped) && r$first_row_dropped > 0) {
     why <- c(why, sprintf(
       "%s later rows with the same chromosome and start were dropped. The first count was kept",
-      format(r$traditional_dropped, big.mark = ",")
+      format(r$first_row_dropped, big.mark = ",")
     ))
   }
   if (!is.na(r$nond_chrbase_dropped) && r$nond_chrbase_dropped > 0) {
@@ -978,6 +974,7 @@ report <- c(
   "MethylSense load QC report",
   "================================================================================",
   paste0("Generated:        ", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
+  paste0("MethylSense:       ", METHYLSENSE_VERSION),
   paste0("Loader version:   ", SCRIPT_VERSION),
   paste0("Object:           ", basename(final_outfile)),
   paste0("Overall result:   ", ifelse(all_pass, "PASS", "FAIL")),
@@ -1033,7 +1030,8 @@ writeLines(c(
   "MethylSense data preprocessing summary",
   "================================================================================",
   paste0("Generated:              ", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
-  paste0("Version:                ", SCRIPT_VERSION),
+  paste0("MethylSense:            ", METHYLSENSE_VERSION),
+  paste0("Loader script:          ", SCRIPT_VERSION),
   paste0("Species:                ", opt$species),
   paste0("Assembly:               ", assembly_name),
   paste0("Total samples:          ", length(expected_ids)),

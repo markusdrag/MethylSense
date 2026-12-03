@@ -1,14 +1,13 @@
 #!/usr/bin/env Rscript
 
 # ================================================================================
-#                    METHYLSENSE DIAGNOSTIC PREDICTION PIPELINE v3
+#                    METHYLSENSE DIAGNOSTIC PREDICTION PIPELINE
 # ================================================================================
 # Purpose: Apply trained MethylSense models to predict disease status in new samples
-#          v3: Enhanced with robust chromosome normalization and type handling
 #
 # Author: Markus Hodal Drag
-# Version: 6.0.2
-# Release Date: 2026-10-01
+# Version: 6.0.6
+# Release Date: 2026-12-03
 # GitHub: https://github.com/markusdrag/MethylSense
 #
 # Citation:
@@ -20,8 +19,8 @@
 #   https://doi.org/10.1128/jcm.01054-25
 # ================================================================================
 
-SCRIPT_VERSION <- "6.0.2"
-SCRIPT_DATE <- "2026-10-01"
+SCRIPT_VERSION <- "6.0.6"
+SCRIPT_DATE <- "2026-12-03"
 
 suppressPackageStartupMessages({
   library(optparse)
@@ -54,6 +53,16 @@ if (length(qs_io_hit) == 0L) {
 }
 source(normalizePath(qs_io_hit[1]))
 
+ver_candidates <- c(
+  file.path(script_dir_qs, "MethylSense_version.R"),
+  file.path(script_dir_qs, "..", "MethylSense_version.R")
+)
+ver_hit <- ver_candidates[file.exists(ver_candidates)]
+if (length(ver_hit) == 0L) {
+  stop("Cannot find MethylSense_version.R next to this script or in the parent directory.")
+}
+source(normalizePath(ver_hit[1]))
+
 # ================================================================================
 # COMMAND LINE INTERFACE
 # ================================================================================
@@ -83,7 +92,7 @@ option_list <- list(
   make_option(c("-c", "--min_coverage"),
     type = "integer",
     default = 10,
-    help = "Minimum coverage per CpG [default: %default]",
+    help = "Minimum covered bases inside a marker window [default: %default]",
     metavar = "INTEGER"
   ),
   make_option(c("-t", "--confidence_threshold"),
@@ -169,7 +178,8 @@ cat("                                                                           
 cat("================================================================================\n")
 cat("                     Diagnostic prediction pipeline v3                        \n")
 cat("================================================================================\n")
-cat(paste("Version:", SCRIPT_VERSION, "|", "Release Date:", SCRIPT_DATE, "\n"))
+cat(paste0("MethylSense ", METHYLSENSE_VERSION, " (", METHYLSENSE_VERSION_DATE, ")\n"))
+cat(paste0("MethylSense_predict.R ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")\n"))
 cat(paste("Start Time:", format(Sys.time(), "%Y-%m-%d %H:%M:%S"), "\n"))
 cat(paste("Working Directory:", getwd(), "\n"))
 cat(paste("R Version:", R.version.string, "\n"))
@@ -191,7 +201,7 @@ cat("Configuration:\n")
 cat("  Input File:        ", basename(opt$qs_file), "\n")
 cat("  Model Directory:   ", opt$model_dir, "\n")
 cat("  Output Directory:  ", opt$output_dir, "\n")
-cat("  Min Coverage:      ", opt$min_coverage, "reads per CpG\n")
+cat("  Min Coverage:      ", opt$min_coverage, "covered bases per window\n")
 cat("  Confidence Thresh: ", opt$confidence_threshold, "\n")
 cat("  Create Plots:      ", create_plots, "\n")
 cat("  Batch Mode:        ", opt$batch_mode, "\n")
@@ -265,7 +275,17 @@ trained_model <- tryCatch(
 log_msg(paste("[OK] Loaded model:", trained_model$method))
 log_msg(paste("     Model type:", trained_model$modelType))
 
-dmr_file <- file.path(opt$model_dir, "dmr_details_with_coordinates.csv")
+dmr_file_candidates <- c(
+  file.path(opt$model_dir, "dmr_details_with_coordinates.csv"),
+  file.path(opt$model_dir, "windows_in_this_model", "tables", "dmr_details_with_coordinates.csv"),
+  file.path(opt$model_dir, "results", "marker_window_coordinates", "dmr_details_with_coordinates.csv"),
+  file.path(opt$model_dir, "results", "markers", "dmr_details_with_coordinates.csv"),
+  file.path(opt$model_dir, "marker_results", "dmr_details_with_coordinates.csv"),
+  file.path(opt$model_dir, "regions", "dmr_details_with_coordinates.csv"),
+  file.path(opt$model_dir, "markers", "dmr_details_with_coordinates.csv")
+)
+dmr_file <- dmr_file_candidates[file.exists(dmr_file_candidates)][1]
+if (is.na(dmr_file)) dmr_file <- dmr_file_candidates[1]
 if (!file.exists(dmr_file)) {
   stop(paste("[ERROR] DMR details file not found:", dmr_file))
 }
@@ -294,8 +314,8 @@ log_msg(paste("     Normalised format:", paste(head(unique(dmr_coords$scaffold),
 
 cat("\nDMR Summary:\n")
 cat("  Total markers:     ", n_markers, "\n")
-cat("  Hypermethylated:   ", sum(dmr_coords$direction == "Hypermethylated", na.rm = TRUE), "\n")
-cat("  Hypomethylated:    ", sum(dmr_coords$direction == "Hypomethylated", na.rm = TRUE), "\n")
+cat("  Hypermethylated:   ", sum(grepl("^Hyper", dmr_coords$direction, ignore.case = TRUE), na.rm = TRUE), "\n")
+cat("  Hypomethylated:    ", sum(grepl("^Hypo", dmr_coords$direction, ignore.case = TRUE), na.rm = TRUE), "\n")
 cat("  Mean width:        ", round(mean(dmr_coords$width_bp, na.rm = TRUE)), "bp\n")
 cat("  Mean q-value:      ", signif(mean(dmr_coords$qvalue, na.rm = TRUE), 3), "\n")
 cat("\n")
@@ -478,52 +498,47 @@ for (i in seq_along(new_samples)) {
   sample_data <- new_samples[[i]]
   sample_df <- getData(sample_data)
 
-  cpg_count <- 0
-  dmr_count <- 0
+  rc <- tryCatch(
+    regionCounts(
+      sample_data,
+      regions = dmr_gr,
+      cov.bases = opt$min_coverage,
+      strand.aware = TRUE
+    ),
+    error = function(e) {
+      log_msg(paste("[WARN] regionCounts failed for", sample_ids[i], ":", e$message))
+      NULL
+    }
+  )
 
-  # Debug first sample
-  if (i == 1) {
-    verbose_msg("Processing first sample for detailed diagnostics...")
-    verbose_msg(paste("  Total CpGs in sample:", nrow(sample_df)))
-    verbose_msg(paste("  Chr data type:", class(sample_df$chr)))
-    verbose_msg(paste("  First 3 chromosomes:", paste(head(sample_df$chr, 3), collapse = ", ")))
-  }
-
-  for (j in seq_along(dmr_gr)) {
-    region <- dmr_gr[j]
-    region_chr <- as.character(seqnames(region))
-    region_start <- start(region)
-    region_end <- end(region)
-
-    # Normalize region chromosome (should already be normalized, but double-check)
-    region_chr_norm <- normalize_chr(region_chr)
-
-    # Extract CpGs in this region with sufficient coverage
-    region_cpgs <- sample_df[
-      sample_df$chr == region_chr_norm &
-        sample_df$start >= region_start &
-        sample_df$end <= region_end &
-        sample_df$coverage >= opt$min_coverage,
-    ]
-
-    if (nrow(region_cpgs) > 0) {
-      cpg_count <- cpg_count + nrow(region_cpgs)
-      dmr_count <- dmr_count + 1
-
-      total_cs <- sum(region_cpgs$numCs, na.rm = TRUE)
-      total_coverage <- sum(region_cpgs$coverage, na.rm = TRUE)
-
-      if (total_coverage > 0) {
-        methylation_matrix[i, j] <- (total_cs / total_coverage) * 100
+  cpg_count <- 0L
+  dmr_count <- 0L
+  if (!is.null(rc)) {
+    rc_df <- getData(rc)
+    if (nrow(rc_df) > 0 && all(c("chr", "start", "end", "numCs", "coverage") %in% names(rc_df))) {
+      rc_df$chr <- as.character(rc_df$chr)
+      rc_sum <- stats::aggregate(
+        cbind(numCs, coverage) ~ chr + start + end,
+        data = rc_df,
+        FUN = function(x) sum(x, na.rm = TRUE)
+      )
+      rc_key <- paste(rc_sum$chr, rc_sum$start, rc_sum$end)
+      dmr_key <- paste(as.character(seqnames(dmr_gr)), start(dmr_gr), end(dmr_gr))
+      hit <- match(dmr_key, rc_key)
+      filled <- which(!is.na(hit) & rc_sum$coverage[hit] > 0)
+      if (length(filled) > 0) {
+        methylation_matrix[i, filled] <- 100 * rc_sum$numCs[hit[filled]] / rc_sum$coverage[hit[filled]]
       }
-
-      # Extra verbose output for first sample and first few DMRs
-      if (i == 1 && j <= 3) {
-        verbose_msg(paste(
-          "  DMR", j, "(", region_chr_norm, ":", region_start, "-", region_end, "):",
-          nrow(region_cpgs), "CpGs,",
-          round((total_cs / total_coverage) * 100, 2), "% methylated"
-        ))
+      dmr_count <- length(filled)
+      cpg_count <- dmr_count
+      if (i == 1 && length(filled) > 0) {
+        show_n <- min(3, length(filled))
+        for (j in filled[seq_len(show_n)]) {
+          verbose_msg(paste(
+            "  DMR", j, ":",
+            round(methylation_matrix[i, j], 2), "% methylated"
+          ))
+        }
       }
     }
   }
@@ -540,8 +555,7 @@ for (i in seq_along(new_samples)) {
     non_na <- sum(!is.na(methylation_matrix[i, ]))
     verbose_msg(paste(
       "Processed", i, "of", length(new_samples),
-      "samples | DMRs with data:", non_na, "/", ncol(methylation_matrix),
-      "| CpGs:", cpg_count
+      "samples | DMRs with data:", non_na, "/", ncol(methylation_matrix)
     ))
   }
 }
@@ -560,8 +574,7 @@ cat("\nExtraction Diagnostics:\n")
 cat("  Total values expected: ", length(methylation_matrix), "\n")
 cat("  Missing values:        ", missing_count, " (", missing_pct, "%)\n", sep = "")
 cat("  Successfully extracted:", length(methylation_matrix) - missing_count, "\n")
-cat("  Mean CpGs per sample:  ", round(mean(extraction_stats$cpgs_extracted)), "\n")
-cat("  Mean DMRs per sample:  ", round(mean(extraction_stats$dmrs_with_data), 1), "of", ncol(methylation_matrix), "\n")
+cat("  Mean DMRs with coverage:", round(mean(extraction_stats$dmrs_with_data), 1), "of", ncol(methylation_matrix), "\n")
 
 # Check if ALL values are missing (critical error)
 if (missing_count == length(methylation_matrix)) {
@@ -640,19 +653,29 @@ if (missing_count == length(methylation_matrix)) {
 # Only impute if there are some successful extractions
 if (missing_count > 0 && missing_count < length(methylation_matrix)) {
   log_msg(paste("[WARN] Missing values:", missing_count, "(", missing_pct, "%)"))
-  log_msg("        Imputing with column medians...")
+  medians_file <- file.path(opt$model_dir, "feature_medians.csv")
+  training_medians <- NULL
+  if (file.exists(medians_file)) {
+    training_medians <- read.csv(medians_file, stringsAsFactors = FALSE)
+    log_msg("[OK] Filling gaps with the training-set median saved beside the model")
+  } else {
+    log_msg("[WARN] This model has no feature_medians.csv. A marker with no reads is filled with 50%.")
+  }
 
-  for (col in 1:ncol(methylation_matrix)) {
-    col_data <- methylation_matrix[, col]
-    if (any(is.na(col_data))) {
-      median_val <- median(col_data, na.rm = TRUE)
-      # Only use 50 as fallback if no valid data at all
-      if (is.na(median_val)) {
-        median_val <- 50
-        verbose_msg(paste("DMR", col, "has no data, using default 50%"))
-      }
-      methylation_matrix[is.na(methylation_matrix[, col]), col] <- median_val
+  for (col in seq_len(ncol(methylation_matrix))) {
+    if (!any(is.na(methylation_matrix[, col]))) {
+      next
     }
+    col_name <- colnames(methylation_matrix)[col]
+    median_val <- NA_real_
+    if (!is.null(training_medians) && "DMR_ID" %in% names(training_medians) && col_name %in% training_medians$DMR_ID) {
+      median_val <- training_medians$training_median[match(col_name, training_medians$DMR_ID)]
+    }
+    if (!is.finite(median_val)) {
+      median_val <- 50
+      log_msg(paste("[WARN] No training median for", col_name, ". Missing values filled with 50%."))
+    }
+    methylation_matrix[is.na(methylation_matrix[, col]), col] <- median_val
   }
 
   log_msg("[OK] Missing value imputation complete")
@@ -786,7 +809,8 @@ writeLines(c(
   "MethylSense diagnostic prediction summary v3",
   "================================================================================",
   paste("Generated:", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
-  paste("Version:", SCRIPT_VERSION),
+  paste("MethylSense:", METHYLSENSE_VERSION),
+  paste("Predict script:", SCRIPT_VERSION),
   "",
   "INPUT:",
   paste("  Samples file:", basename(opt$qs_file)),

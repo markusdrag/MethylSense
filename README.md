@@ -3,108 +3,98 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="logos/methylsense_dark_v2.png?v=1">
   <source media="(prefers-color-scheme: light)" srcset="logos/methylsense_light_v2.png?v=1">
-  <img alt="MethylSense Logo" src="logos/methylsense_logo_white.png?v=1" width="400">
+  <img alt="MethylSense Logo" src="logos/methylsense_light_v2.png?v=1" width="400">
 </picture>
 
 **High-accuracy epigenetic diagnostics via Nanopore methylation sequencing**
 
 [![License: AFL-3.0](https://img.shields.io/badge/Licence-AFL--3.0-blue.svg)](https://opensource.org/licenses/AFL-3.0)
 [![R](https://img.shields.io/badge/R-%3E%3D4.0-blue.svg)](https://www.r-project.org/)
-[![Version](https://img.shields.io/badge/version-6.1.4-brightgreen.svg)](https://github.com/markusdrag/MethylSense)
+[![Version](https://img.shields.io/badge/version-6.4.0-brightgreen.svg)](https://github.com/markusdrag/MethylSense)
+
+[Quick start](#quick-start) · [Example figures](#example-figures) · [Options](#command-line-reference) · [Citation](#citation)
 
 </div>
 
 ---
 
-## Overview
+## What is MethylSense?
 
-MethylSense is a sort-of "semi-automated" R-based bioinformatics pipeline for training, testing, and cross-validation of machine learning models to predict the presence of clinical infections or inflammatory processes using (drum roll) epigenetics! After feeding Nanopore or Illumina methylation data and running the main analysis script, it will compute associated DMRs with your condition and find the best predictive ML models for diagnosing new cases and samples. You will also gain insights into the epigenome and generate publication-ready figures in short time - and lots more!
+MethylSense is a sort-of "semi-automated" R pipeline that trains, tests and cross-validates machine learning models to diagnose clinical infections or inflammatory conditions using (drum roll) epigenetics!
 
+Feed it Nanopore (or Illumina) methylation calls from samples with a known diagnosis, grab a coffee, and it will take you from raw CpG calls all the way to a tested diagnostic classifier and a folder full of publication-ready figures. Rather than hunting for the pathogen itself, MethylSense listens to the host's epigenetic response written in cell-free DNA methylation, which can spot disease even when traditional culture or PCR come up empty.
 
+In practice, the pipeline handles four jobs:
 
-### So what does MethylSense actually do?
+1. **Find differentially methylated regions (DMRs).** It pools CpG calls into genomic windows and, by default, tests the positive class against `--reference_class`. Extra groups stay in the classifier. Pass `--omnibus` when the DMR list should instead be every window where any group differs. The default test uses methylKit (Akalin et al., 2012) with Benjamini-Hochberg FDR correction, and batch or study covariates can be included in that same contrast.
+2. **Train and honestly validate machine learning classifiers.** It turns the top DMRs into candidate marker panels and compares up to ten algorithms through caret (Kuhn, 2008), including Random Forest, SVM, XGBoost, Elastic Net and LDA. Every model can be checked four ways: an independent held-out test set, Monte Carlo cross-validation, nested cross-validation, and an optional leakage-free marker check (`--no_leakage`) that satisfies even the sternest Reviewer #2.
+3. **Diagnose new, unseen samples.** Once you pick a winning model, MethylSense applies it to new patient samples and reports a class prediction, a probability for every group and a confidence flag so uncertain calls are handed to a human instead of guessed blindly.
+4. **Generate publication-ready reports and figures.** You get interactive HTML reports plus ROC curves, confusion matrices, CpG-level profiles with Ensembl-style chromosome rulers and gene tracks, UMAP and PCA embeddings, marker stability plots and pre-analytical quality control.
 
-- **Detects differentially methylated regions (DMRs)**: Identifies custom sized genomic regions with statistically significant methylation differences between multiple groups (e.g., Control, Infected, Suspected) using the methylKit R package (Akalin et al., 2012) with false discovery rate (FDR) correction. Also supports covariates.
+MethylSense was originally built to diagnose *Aspergillus fumigatus* infection in birds from host cell-free DNA methylation, where it reached about 92% accuracy in Monte Carlo cross-validation ([Drag et al., 2025](https://doi.org/10.1128/jcm.01054-25)).
 
-- **Trains machine learning classifiers**: Builds diagnostic models using nine machine learning algorithms via the caret framework (Kuhn, 2008), including Random Forest, SVM, XGBoost, and Elastic Net. Key features include Monte Carlo cross-validation and nested cross-validation for robust, unbiased model evaluation.
-
-- **Diagnoses new samples**: Applies trained models to classify patient samples with probability scores and confidence estimates to support clinical decision-making.
-
-- **Generates publication-ready reports**: Creates comprehensive evaluation reports with ROC curves, confusion matrices, Random Forest decision-tree graphics (and other model-specific plots), and performance metrics suitable for publication. You will have a lot of figures ready!
-
-Originally developed for avian Aspergillus fumigatus infection diagnosis using host cell-free DNA methylation, achieving ~92% accuracy with Monte Carlo cross-validation.
-
+<img src="logos/methylsense_workflow_simple.svg" alt="MethylSense workflow" style="max-width: 700px; width: 100%; height: auto;">
 
 ---
 
-## Table of Contents
+## Contents
 
-1. [Prerequisites](#prerequisites)
+1. [Before you start](#before-you-start)
 2. [Installation](#installation)
-3. [Sample Sheet Format](#sample-sheet-format)
-4. [Quick Start](#quick-start)
-5. [Example Output](#example-output)
-6. [Pipeline Components](#pipeline-components)
-7. [Output Structure](#output-structure)
-8. [Command-Line Reference](#command-line-reference)
-9. [Cross-Validation Methodology](#cross-validation-methodology)
-10. [Clinical Applications](#clinical-applications)
-11. [Troubleshooting](#troubleshooting)
-12. [Citation](#citation)
-13. [Acknowledgements](#acknowledgements)
-14. [License and Authors](#license-and-authors)
+3. [Sample sheet](#sample-sheet)
+4. [Quick start](#quick-start)
+5. [Example figures](#example-figures)
+6. [Output folders](#output-folders)
+7. [Command-line reference](#command-line-reference)
+8. [How the models are validated](#how-the-models-are-validated)
+9. [Clinical use](#clinical-use)
+10. [Troubleshooting](#troubleshooting)
+11. [Citation](#citation)
+12. [Acknowledgements](#acknowledgements)
+13. [Licence and authors](#licence-and-authors)
 
 ---
 
-## Prerequisites
+## Before you start
 
-### Upstream Pipelines
+**You need CpG methylation calls and genomic windows.** MethylSense reads `modkit pileup` bedMethyl files directly. Two companion pipelines prepare those inputs for you:
 
-MethylSense requires processed Nanopore methylation data. You must run these pipelines first to prepare your sequencing data:
+| Tool | What it does |
+|------|--------------|
+| [NanoporeToBED-Pipeline](https://github.com/markusdrag/NanoporeToBED-Pipeline) | Converts raw Nanopore modBAM files (from Guppy or Dorado basecalling) into 18-column CpG bedMethyl files using `modkit pileup`, keeping methylated and unmethylated read counts at every site. Run this first. |
+| [GenomeToWindows](https://github.com/markusdrag/GenomeToWindows) | Slices a reference genome into window BED files (for example 1 kb, 5 kb, 10 kb or 25 kb). Pooling CpGs into windows averages out single-site sequencing noise and gives the differential test enough read depth to see real biological shifts. |
 
-**NanoporeToBED-Pipeline** ([GitHub](https://github.com/markusdrag/NanoporeToBED-Pipeline))
+**System requirements.** R 4.0 or newer (4.2+ recommended) on Linux, macOS or Windows. No special GPU is needed, though extra CPU cores speed up model training nicely.
 
-This pipeline converts raw Nanopore sequencing output (modBAM files from Guppy or Dorado basecallers) into CpG bedMethyl files with `modkit pileup`. It extracts 5-methylcytosine (5mC) modification calls at CpG dinucleotide sites and keeps modkit's 18-column output, with read counts for modified and unmodified bases at each site. `MethylSense_load_data.R` reads these files directly. Run this pipeline first before MethylSense.
-
-**GenomeToWindows** ([GitHub](https://github.com/markusdrag/GenomeToWindows))
-
-This utility generates genomic window BED files (typically 1kb, 5kb, 10kb, or 25kb) from a reference genome. These windows define the regions for DMR detection. Aggregating CpG-level data into larger genomic windows reduces noise from individual CpG site variation and provides sufficient statistical power for differential methylation testing.
-
-### System Requirements
-
-- **R version:** 4.0 or higher (4.2+ recommended)
-- **Operating system:** Linux, macOS, or Windows
-
-**Running MethylSense from the terminal:**
-
-| Platform | How to run |
-|----------|------------|
-| **Linux** | Use the native Terminal application |
-| **macOS** | Use the native Terminal app (Applications → Utilities → Terminal) |
-| **Windows** | Use [MobaXterm](https://mobaxterm.mobatek.net/) (recommended) or [WSL2](https://learn.microsoft.com/en-us/windows/wsl/) with Ubuntu |
-
-> **Note for Windows users:** MobaXterm provides a Unix-like terminal environment with built-in X11 forwarding for R plots. Install R within MobaXterm's environment or use WSL2 with a native Linux R installation for best compatibility.
+| Platform | Terminal to use |
+|----------|-----------------|
+| Linux | The built-in Terminal |
+| macOS | Terminal (Applications, then Utilities) |
+| Windows | [MobaXterm](https://mobaxterm.mobatek.net/) (recommended, includes X11 graphics) or [WSL2](https://learn.microsoft.com/en-us/windows/wsl/) with Ubuntu |
 
 ---
 
 ## Installation
 
-### Quick Install
+Clone the repository and let the installer do the heavy lifting:
 
 ```bash
 git clone https://github.com/markusdrag/MethylSense.git
 cd MethylSense
-
 Rscript MethylSense_installer.R
-
-chmod +x MethylSense_*.R
 ```
 
-The installer script automatically installs all required packages from both CRAN and Bioconductor. Installation typically takes 15-45 minutes depending on your system and existing packages. The script will report success or failure for each package and provide troubleshooting guidance if needed.
+The installer checks every required CRAN and Bioconductor package, installs anything that is missing, and prints a clear pass-or-fail summary at the end with hints if a system library is needed. Expect 15 to 45 minutes depending on how many packages you already have, which makes it a great moment to brew a fresh pot of coffee.
 
-### Manual Installation
+Verify that everything loaded cleanly:
 
-If you prefer manual installation, MethylSense depends on packages from both CRAN and Bioconductor:
+```bash
+Rscript -e "library(methylKit); library(caret); library(xgboost)"
+Rscript MethylSense_load_data.R --help
+```
+
+<details>
+<summary>Install the packages by hand instead</summary>
 
 ```r
 # CRAN packages
@@ -116,443 +106,293 @@ install.packages(c(
   "factoextra", "ggridges", "gridExtra", "ggrepel", "naivebayes",
   "tree", "rpart", "rpart.plot", "cluster", "jsonlite", "MLmetrics",
   "doParallel", "foreach", "pls", "PRROC", "igraph", "umap",
-  "dendextend", "lme4", "nlme", "MuMIn", "ez", "fossil"
+  "dendextend", "lme4", "nlme", "MuMIn", "ez", "fossil", "patchwork"
 ))
 
 # Bioconductor packages
-if (!require("BiocManager", quietly = TRUE))
-    install.packages("BiocManager")
+if (!require("BiocManager", quietly = TRUE)) install.packages("BiocManager")
 BiocManager::install(c("methylKit", "GenomicRanges", "genomation", "regioneR", "IRanges"))
 ```
 
-`qs2` writes the new methylation objects (`.qs2`). An existing `.qs` path is still valid input when the older `qs` package is installed. On R 4.6 and later, CRAN may refuse `qs`, and that only blocks reading those older files.
+MethylSense writes methylation objects in the fast `.qs2` format. Older `.qs` files are still accepted as input whenever the `qs` package is installed. CRAN may refuse `qs` on R 4.6 and later, which only affects reading those older files.
 
-### Verify Installation
-
-```bash
-Rscript -e "library(methylKit); library(caret); library(xgboost)"
-Rscript MethylSense_load_data.R --help
-```
+</details>
 
 ---
 
-## Sample Sheet Format
+## Sample sheet
 
-MethylSense requires a sample metadata file (**Excel `.xlsx` or comma-separated `.csv`**) that describes your samples, their group assignments, and file locations. This information is essential for the pipeline to correctly load, process, and analyse your data.
-
-### Required columns
-
-These columns must be present in your sample sheet:
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Column</th>
-<th style="padding: 8px; text-align: left;">Description</th>
-<th style="padding: 8px; text-align: left;">Example</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">ID</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Unique sample identifier, stored as the sample ID in the methylKit object. Duplicate IDs stop the run.</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">sample_001</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Species</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Species name used for filtering samples</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Gallus_gallus</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">bedFileOrg</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">modkit bedMethyl file for the sample (13 or 18 columns, plain or <code>.gz</code>), as written by NanoporeToBED or <code>modkit pileup</code>. The path is relative to <code>--bed_dir</code>.</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">sample_001.CpG.bed</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">treatMethylkit</td><td style="padding: 8px;">Numeric group code encoding each sample's treatment or infection status for methylKit. Each unique integer represents a distinct group (e.g., 0 = Control, 1 = Suspected, 2 = Infected). Use NA for unknown samples that will only be predicted. These codes are mapped to human-readable names via <code>--group_names</code> in ascending numeric order, or explicitly with <code>--treatment_mapping</code> (e.g., <code>0=Control,1=Suspected,2=Infected</code>). Plot colours are then auto-assigned from the MethylSense palette based on group name keywords.</td><td style="padding: 8px;">0, 1, 2</td></tr>
-</tbody>
-</table>
-
-
-### Optional columns
-
-These columns provide additional metadata for reporting and stratification:
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Column</th>
-<th style="padding: 8px; text-align: left;">Description</th>
-<th style="padding: 8px; text-align: left;">Example</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Infection</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Human-readable group label</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Control, Infected, Suspected</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Study</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Study or cohort identifier for stratified analysis</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Study_A</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Batch</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Batch identifier for covariate adjustment (use with --covariate_cols)</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Batch_1, Batch_2</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Pre-analytic QC (numeric)</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Optional technical covariates: reviewer auto-detects columns whose names match keywords such as <code>storage</code>, <code>dna</code>, <code>hemolysis</code>, <code>time</code>, <code>concentration</code>, <code>extraction</code>, <code>quality</code>, <code>qc</code> (see script). Use several variables for meaningful histograms.</td><td style="padding: 8px; border-bottom: 1px solid #ddd;"><code>storage_time_days</code>, <code>cfDNA_concentration_ng_uL</code>, <code>hemolysis_index</code>, …</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Animal_ID</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Individual animal identifier</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Bird_42</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">Lab_ID</td><td style="padding: 8px;">Laboratory sample identifier</td><td style="padding: 8px;">LAB001</td></tr>
-</tbody>
-</table>
-
-
-### Example sample sheet
+Every run starts with a sample sheet in Excel (`.xlsx`) or CSV format, with one row per sample. Think of it as the map that tells MethylSense which bedMethyl file belongs to which individual, what group they are in, and what technical metadata to watch out for.
 
 ```
 ID            Species        bedFileOrg            treatMethylkit  Infection
 control_1     Gallus_gallus  control_1.CpG.bed     0               Control
-control_2     Gallus_gallus  control_2.CpG.bed     0               Control
 suspected_1   Gallus_gallus  suspected_1.CpG.bed   1               Suspected
-suspected_2   Gallus_gallus  suspected_2.CpG.bed   1               Suspected
 infected_1    Gallus_gallus  infected_1.CpG.bed    2               Infected
-infected_2    Gallus_gallus  infected_2.CpG.bed    2               Infected
 ```
 
-Sample sheets made for versions before 6.1.0 often have a `bedFile` column for the converted 8-column files. That column is now ignored, so older sheets still work. The `*_8col.bed` files in `example_data` are no longer used.
+**Required columns**
 
-See the `example_data` folder for a complete working example: **`sample_metadata_30.csv`** (and matching BED files) provides 30 samples (10 per class). You can also use **`sample_metadata.xlsx`** with the same column layout.
+| Column | Why it is needed | Example |
+|--------|------------------|---------|
+| `ID` | Unique sample name stored inside the methylKit object. Duplicate IDs stop the run on purpose so samples can never get silently overwritten. | `sample_001` |
+| `Species` | Species name, used by `--species` so one master spreadsheet can hold several species without mixing them up. | `Gallus_gallus` |
+| `bedFileOrg` | Filename of the `modkit pileup` bedMethyl file (13 or 18 columns, plain or `.gz`), relative to `--bed_dir`. | `sample_001.CpG.bed` |
+| `treatMethylkit` | Whole-number group code required by methylKit, such as 0 = Control, 1 = Suspected, 2 = Infected. Put `NA` for unseen patient samples that will only be predicted. | `0`, `1`, `2` |
+
+Numeric codes are great for computers and terrible for figures, so `--group_names` turns them into readable labels in ascending code order (or use `--treatment_mapping 0=Control,1=Suspected,2=Infected` to be explicit). Plot colours are then picked automatically from the MethylSense palette based on the group names (Control gets green, Suspected gets teal and Infected gets purple), or you can supply your own with `--group_colors`.
+
+**Optional columns (well worth adding)**
+
+| Column | Why it helps | Example |
+|--------|--------------|---------|
+| `Infection` | Readable group label used by the reviewer and data overview scripts. | `Control` |
+| `Study` | Study or cohort name, used to check whether performance holds across cohorts. | `Study_A` |
+| `Batch` | Sequencing or extraction batch, which you can adjust for during DMR calling with `--covariate_cols`. | `Batch_1` |
+| Pre-analytical QC | Numeric lab and handling variables. The reviewer tests these against your markers to check that your "disease signature" is not secretly just which freezer or sequencer a sample sat in. It also auto-detects columns whose names include words like `storage`, `hemolysis`, `concentration`, `extraction` or `quality`. | `storage_time_days`, `hemolysis_index` |
+| `Animal_ID`, `Lab_ID` | Animal and laboratory identifiers for traceability. | `Bird_42` |
+
+The `example_data` folder ships a ready-to-run dataset: `sample_metadata_30.csv` lists 30 simulated chickens (ten Control, ten Suspected and ten Infected) along with their bedMethyl files and realistic technical metadata. Sample sheets from versions before 6.1.0 often include a `bedFile` column for legacy 8-column files, which is safely ignored so older sheets still work.
 
 ---
 
-## Quick Start
+## Quick start
 
-<img src="logos/methylsense_workflow_simple.svg" alt="MethylSense Workflow" style="max-width: 700px; width: 100%; height: auto;">
+This tutorial walks through the bundled 30-sample chicken dataset from raw bedMethyl files to a full model audit and a live diagnosis of three mystery birds. On a 4-core laptop the whole walkthrough takes roughly 25 to 30 minutes (or around 20 minutes if you omit `--no_leakage` for a quick test).
 
-### Step 1: Load and preprocess data
-
-Runtime: 5-10 minutes
-
-This step reads the modkit bedMethyl files directly into a single methylKit object (qs2 format) and checks the saved object against every input file.
+### Step 1: Load and verify the methylation data
 
 ```bash
 Rscript MethylSense_load_data.R \
-  --species "Gallus_gallus" \
+  --species Gallus_gallus \
   --sample_sheet ./example_data/sample_metadata_30.csv \
   --bed_dir ./example_data \
   --output_dir ./preprocessed
 ```
 
-What happens: Each sample's bedMethyl file is read and kept to one modification code. The script confirms that column 12 holds the methylated reads, drops sites below the minimum coverage, and combines all samples into a single methylRawList object. No intermediate files are written. The saved object is then read back and compared with the raw files site by site (see [bedMethyl columns](#bedmethyl-columns)).
+**What happens here:** Each sample's bedMethyl file is read straight from `modkit pileup`, filtered to a single modification code (5mC by default) and minimum read depth, and packed into one compressed methylKit object (`*_methylRaw.qs2`). Before finishing, the script reads that `.qs2` file back and compares it site by site against the original bedMethyl files, checking that methylated and unmethylated columns were not swapped and that read counts add up. Every sample gets a `PASS`, `WARN` or `FAIL` in `*_load_QC_report.txt` so bad inputs get caught before you spend an hour training models on nonsense. The bundled example files are written so this step finishes with `PASS` on every sample.
 
-Outputs:
-
-- `YYYYMMDD_Species_nN_methylRaw.qs2`, the methylRawList object
-- `YYYYMMDD_Species_load_QC_report.txt`, PASS, WARN or FAIL for each sample
-- `YYYYMMDD_Species_load_QC.csv`, every QC value for each sample
-- `YYYYMMDD_Species_preprocessing_summary.txt`
-
-The bundled example files are simulated, so each sample passes with a warning that column 11 is not an exact modkit fraction. Real modkit files pass without that warning.
-
-An existing `.qs` path is still valid input for `--qs_file` when the older `qs` package is installed. New files are written as `.qs2`.
-
-### Step 2: Train diagnostic models
-
-Runtime: 1-2 hours (with 10-fold cross-validation)
-
-This is the core analysis step. MethylSense identifies differentially methylated regions (DMRs) using the methylKit package, then trains machine learning classifiers to distinguish between your experimental groups.
+### Step 2: Find DMRs, train models and check for data leakage
 
 ```bash
 Rscript MethylSense_analysis.R \
   --qs_file ./preprocessed/*_methylRaw.qs2 \
-  --sample_sheet ./example_data/sample_metadata_30.csv \
   --output_dir ./training \
   --window_file ./example_data/windows/windows_5kb.bed \
-  --models rf,svm,xgboost \
   --group_names Control,Suspected,Infected \
-  --group_colors '#1B5E20,#006064,#4A148C' \
   --positive_class Infected \
-  --cv_repeats 10 \
-  --nested_cv \
-  --nested_cv_repeats 5
+  --reference_class Control \
+  --models lda,svm,rf \
+  --marker_range 4:10 \
+  --cv_repeats 5 \
+  --nested_cv --nested_cv_repeats 3 \
+  --no_leakage \
+  --cpg_report --gtf_file ./example_data/simulated_annotations.gtf
 ```
 
-> **Tip — Group colours:** The `--group_colors` parameter accepts comma-separated hex codes or colour names, one per group in the same order as `--group_names`. If omitted, colours are auto-assigned from the MethylSense palette based on group name keywords (e.g., "Control" → green, "Infected" → purple). Override with any valid R colour, for example `--group_colors 'darkgreen,orange,darkred'`.
+**What happens here:** This is the workhorse of MethylSense, taking about 15 to 20 minutes on the example data. Step by step, it:
 
-What happens:
-1. Methylation levels are calculated within genomic windows
-2. Statistical testing identifies DMRs with FDR correction (Benjamini-Hochberg)
-3. DMR methylation values become features for machine learning
-4. Multiple models are trained with cross-validation for robust performance estimates
-5. Nested cross-validation provides unbiased accuracy estimates suitable for publication
+1. **Calls DMRs** across every 5 kb genomic window in `--window_file`, correcting for multiple testing with Benjamini-Hochberg FDR.
+2. **Builds candidate marker panels** from the top-ranked DMRs, testing every size in `--marker_range 4:10` (from 4 up to 10 markers) for each algorithm in `--models`.
+3. **Evaluates on an independent test set.** 30% of samples are held out before training (`--test_ratio 0.3`), giving a clean, untouched test check.
+4. **Runs Monte Carlo CV and nested CV.** `--cv_repeats 5` runs repeated random 60/40 splits, while `--nested_cv --nested_cv_repeats 3` adds nested cross-validation that retunes hyperparameters inside each training fold without peeking at the held-out fold.
+5. **Checks for marker-selection leakage (`--no_leakage`).** By default, DMRs are selected once using all samples before cross-validation starts. That is fast, but it can nudge CV accuracy upward because the held-out samples helped pick the marker list. Adding `--no_leakage` keeps the usual cross-validation and also runs a stricter second pass that repeats the `methylKit` differential methylation test inside *each* training fold, picks markers using only those training animals, and scores the held-out animals. Each fold's differential test is cached and reused across models and marker sizes, so you only pay the DMR cost once per split. The final saved model still uses the full-cohort markers (which is what you want for future patients), while `report/ANALYSIS_REPORT.html` prints both accuracies side by side along with the accuracy gap and how often each training fold rediscovered the same DMRs. The fold-by-fold marker lists are saved in `marker_selection_check/`.
+6. **Draws CpG-level profiles (`--cpg_report --gtf_file`).** Zooms into the top DMRs to plot methylation at every CpG, with a genomic ruler, the genes that overlap the window, and one row per bird.
 
-Output: Trained models (rds files), DMR coordinates, cross-validation results, performance metrics
+When it finishes, results live in a folder named after your settings, such as `./training_bed_q0050_cov10_..._noleakcheck/`. Open **`report/ANALYSIS_REPORT.html`** first. It ranks every model, displays the top-10 table with confidence intervals, and shows the **Marker-selection check** table from `--no_leakage`.
 
-### Optional: Data quality assessment and visualisation
+> **Tips for your own data**
+> - **Colours and styling:** Override group colours with `--group_colors '#1B5E20,#006064,#4A148C'` (in the same order as `--group_names`), and switch the R figure layout with `--plot_style` (`nature` is the default, or pick `clean`, `prism`, `bmj` or `minimal`). `--plot_engine auto` redraws the main figures in Python when matplotlib, numpy, pandas and scipy are available, and keeps the R figures otherwise. `--plot_engine r` stays in ggplot.
+> - **Speeding up exploration:** Drop `--no_leakage` and `--cpg_report` while experimenting with window sizes or cutoffs, then turn them back on for your final publication run.
+> - **Searching wider:** On real cohorts, a broader `--marker_range` (such as `2:50`) and several window sizes (`--region_dir ./windows`) are well worth testing.
 
-Runtime: 5-15 minutes
+### Step 3: Put the winning model under the microscope
 
-**This step is optional but recommended** for exploring your DMR results and generating publication-ready visualisations. Run this after Step 2 to understand methylation patterns, assess data quality, and create comprehensive figures for presentations or publications.
-
-```bash
-Rscript MethylSense_general_data_overview.R \
-  --analysis_dir ./training/training_* \
-  --sample_sheet ./example_data/sample_metadata_30.csv \
-  --region_sizes "5000" \
-  --output_dir ./data_overview \
-  --plot_format png,pdf \
-  --infection_col Infection \
-  --sample_id_col ID \
-  --study_col Study \
-  --group_colors 'Control=#1B5E20,Infected=#4A148C' \
-  --species_col Species \
-  --species Minipig
-```
-
-What happens: The script analyses your DMR results and generates publication-ready figures including:
-- DMR counts across different window sizes
-- Volcano plots showing effect sizes and significance
-- Coverage distribution analysis (quality control)
-- Chromosomal distribution of DMRs
-- Effect size characterisation (hypermethylated vs hypomethylated)
-- Sample-level methylation heatmaps for top DMRs
-
-Output: Comprehensive report with figures and statistics in data_overview/
-
-**When to use:** Run this after Step 2 to visualise DMR results, compare different window sizes, and generate exploratory figures. This is particularly useful for understanding your data before selecting the best model for clinical diagnosis.
-
-### Step 3: Model evaluation and selection
-
-Runtime: 5-10 minutes
-
-Before using a model for clinical diagnosis, evaluate its performance to select the best model. This step generates comprehensive reports with publication-ready figures to help you choose the optimal diagnostic model.
+Pick a strong model folder from `report/ANALYSIS_REPORT.html`. In our run of the example, linear discriminant analysis (`lda`) with 5 markers came out on top.
 
 ```bash
-# Find a trained model directory (pick one based on marker count)
 Rscript MethylSense_reviewer.R \
-  --model_dir ./training/training_*/windows_5kb/rf/markers_5 \
+  --model_dir ./training_*/windows_5kb/lda/markers_5 \
   --qs_file ./preprocessed/*_methylRaw.qs2 \
   --sample_sheet ./example_data/sample_metadata_30.csv \
   --sample_id_column ID \
   --treatment_column Infection \
-  --output_subdir ./report
+  --storage_column storage_time_days \
+  --technical_covariates cfDNA_concentration_ng_uL,hemolysis_index,time_to_processing_hours,extraction_quality_score \
+  --output_dir ./report
 ```
 
-What happens: The reviewer analyses model performance on the training data, generates ROC curves, confusion matrices, and detailed reports. Compare performance across different models (rf, svm, xgboost) to select the best one for your diagnostic application.
+**Why bother reviewing a model that already scored well?** Because a high accuracy number on its own is very good at hiding trouble. In 1 to 2 minutes, `MethylSense_reviewer.R` builds `MODEL_EVALUATION_REPORT.html` and asks all the awkward questions you would rather catch before a journal referee does:
 
-Output: MODEL_EVALUATION_REPORT.md, MODEL_EVALUATION_REPORT.html, figures, tables
+- Do the ROC curves and confusion matrices hold up across the test set, Monte Carlo CV and nested CV?
+- Do the chosen DMRs survive bootstrap resampling (`marker_stability`), or were they lucky flukes?
+- Do the biological groups separate cleanly in UMAP and PCA space?
+- Are storage time, cfDNA concentration, haemolysis or processing delay secretly driving the methylation values (`preanalytic_qc`)?
 
-### Step 4: Diagnose new samples
+### Step 4: Diagnose new, unseen samples
 
-Runtime: 5-10 minutes (including preprocessing)
-
-Apply your trained model to classify new unknown samples. This is the real-world clinical workflow where you have new patient samples that need diagnosis.
-
-
-**Step 4a: Generate unknown example samples (Tutorial only)**
-
-For this tutorial, we provide a script to generate 3 "unknown" samples with hidden labels:
-
-```bash
-Rscript generate_unknown_samples.R
-```
-
-This creates example_data/unknown_samples/ with 3 BED files and a metadata sheet.
-
-
-**Step 4b: Preprocess new samples**
-
-Preprocess the unknown samples just like in Step 1. For unknown samples, the treatMethylkit and Infection columns should be NA:
+Time for the actual clinical moment of truth. Three mystery birds live in `example_data/unknown_samples` with `NA` in their group columns so MethylSense has no idea what they are. First pack them into a `.qs2` file just like Step 1, then run `MethylSense_predict.R` with your trained model:
 
 ```bash
 Rscript MethylSense_load_data.R \
-  --species "Gallus_gallus" \
-  --sample_sheet ./example_data/unknown_samples/unknown_samples_metadata.xlsx \
+  --species Gallus_gallus \
+  --sample_sheet ./example_data/unknown_samples/unknown_samples_metadata.csv \
   --bed_dir ./example_data/unknown_samples \
   --output_dir ./unknown_preprocessed
+
+Rscript MethylSense_predict.R \
+  --model_dir ./training_*/windows_5kb/lda/markers_5 \
+  --qs_file ./unknown_preprocessed/*_methylRaw.qs2 \
+  --output_dir ./unknown_predictions
 ```
 
+**What happens here:** The prediction script reads the exact DMR coordinates from your model folder, extracts methylation in those windows for each new sample (filling any uncovered marker with the training median saved in `feature_medians.csv`), and outputs a probability for every class. Samples whose highest probability reaches the confidence threshold (0.7 by default) get a clear call, while lower-confidence cases are flagged for manual review or confirmatory testing. Look inside `*_predictions_detailed.csv`, `*_predictions_clinical_report.csv` and `*_prediction_summary.txt`.
 
-**Step 4c: Run predictions**
+Drum roll, please. Here is how the 5-marker LDA model from this tutorial classifies the three mystery birds:
+
+| Sample | True group | Predicted | Confidence | P(Control) | P(Suspected) | P(Infected) |
+|--------|------------|-----------|-----------:|-----------:|-------------:|------------:|
+| unknown_1 | Control | Control | 0.987 (High) | **0.987** | 0.013 | 0.000 |
+| unknown_2 | Infected | Infected | 1.000 (High) | 0.000 | 0.000 | **1.000** |
+| unknown_3 | Suspected | Suspected | 0.995 (High) | 0.000 | **0.995** | 0.005 |
+
+Three for three, all with high confidence.
+
+### Optional: Explore the genome-wide DMR landscape
 
 ```bash
-Rscript MethylSense_predict.R \
-  --model_dir ./training/training_*/windows_5kb/rf/markers_5 \
-  --qs_file ./unknown_preprocessed/*_methylRaw.qs2 \
-  --output_dir ./unknown_predictions \
-  --plots
+Rscript MethylSense_general_data_overview.R \
+  --analysis_dir ./training_* \
+  --sample_sheet ./example_data/sample_metadata_30.csv \
+  --region_sizes 5000 \
+  --output_dir ./data_overview \
+  --infection_col Infection \
+  --sample_id_col ID \
+  --study_col Study \
+  --species_col Species \
+  --species Gallus_gallus
 ```
 
-What happens:
-1. The prediction script loads your trained model and its DMR coordinates
-2. It extracts methylation values from the new samples at those specific DMR regions
-3. The model predicts each sample's infection status with a probability score
-4. Samples with confidence ≥0.7 are classified; lower confidence samples are flagged for review
-
-Output:
-- *_predictions_detailed.csv - Full predictions with probabilities for each class
-- *_predictions_clinical_report.csv - Simplified report for clinical use
-- *_prediction_summary.txt - Overview of prediction results
-- Diagnostic plots (if --plots flag used)
-
-> **Tutorial Checkpoint:** Check your predictions! The 3 unknown samples have hidden true labels (Control, Infected, Suspected). Compare with your model's predictions to see accuracy.
-
-
-**Example prediction output**
-
-
-MethylSense produces detailed predictions with class probabilities for each sample:
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Sample_ID</th>
-<th style="padding: 8px; text-align: left;">True_Status</th>
-<th style="padding: 8px; text-align: left;">Predicted_Class</th>
-<th style="padding: 8px; text-align: left;">Confidence</th>
-<th style="padding: 8px; text-align: right;">Prob_Control</th>
-<th style="padding: 8px; text-align: right;">Prob_Suspected</th>
-<th style="padding: 8px; text-align: right;">Prob_Infected</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">unknown_1</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Control</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Control</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">0.948 (High)</td><td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: right;"><strong>0.948</strong></td><td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: right;">0.052</td><td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: right;">0.000</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">unknown_2</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Infected</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Infected</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">0.850 (High)</td><td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: right;">0.006</td><td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: right;">0.144</td><td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: right;"><strong>0.850</strong></td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">unknown_3</td><td style="padding: 8px;">Suspected</td><td style="padding: 8px;">Suspected</td><td style="padding: 8px;">0.820 (High)</td><td style="padding: 8px; text-align: right;">0.002</td><td style="padding: 8px; text-align: right;"><strong>0.820</strong></td><td style="padding: 8px; text-align: right;">0.178</td></tr>
-</tbody>
-</table>
-
-
-*All 3 samples correctly classified with high confidence (≥0.7). The model correctly identified one sample from each class.*
+This exploratory script zooms out across your entire DMR dataset to draw volcano plots, DMR counts per window size, read-coverage distributions, chromosome ideograms, hyper-versus-hypomethylation summaries and heatmaps of the top DMRs. It shines most when you have run multiple window sizes (such as 1 kb, 5 kb, 10 kb and 25 kb) and want to see at a glance which scale captures the biology best.
 
 ---
 
-## Example Output
+## Example figures
 
-MethylSense generates publication-ready visualisations across its pipeline scripts. The examples below were generated from a 3-class analysis (Control, Suspected, Infected) using 30 simulated samples with 10-fold nested cross-validation. **Many additional plots are generated by each script—see the output directories for the full suite.**
+Every figure below comes from the Quick start on the 30-sample chicken dataset. The model is linear discriminant analysis (LDA) with 5 markers of 5 kb, the highest cross-validated accuracy in a screen of six model types across 4 to 12 markers. These drawings are the Python figures. A run uses them automatically when matplotlib, numpy, pandas and scipy can be imported, and keeps the ggplot figures otherwise.
 
-### From MethylSense_analysis.R
+**Marker signature**
 
-Plots generated during model training (use --cpg_report for CpG-level plots).
+<img src="screenshots/model_signature.png" alt="Marker signature" width="100%">
+
+*Each faint line is one bird and the bold traces are the group means. Hypermethylated markers sit on the pink side and hypomethylated markers on the blue side, with a colour tile under each marker. The lower left panel overlays the methylation densities for every marker, and the lower right panel shows the pooled nested-CV calls as jittered points.*
+
+### Model performance
+
+**Confusion matrices: independent test set, Monte Carlo CV and nested CV**
+
+<img src="screenshots/confusion_matrix.png" alt="Confusion matrices" width="100%">
+
+*The three panels are the held-out test set, Monte Carlo CV and nested CV. Each cell gives the count and the share of the actual group. The text under each panel name is accuracy, sensitivity and specificity, and the CV panels report those as mean ± SD across folds.*
+
+**One-vs-rest ROC curves for every group, plus an overall micro-average**
+
+<img src="screenshots/roc_curves.png" alt="ROC curves" width="100%">
+
+*A small test set (here 9 samples) produces a staircase, so the Monte Carlo and nested CV curves are drawn on top. AUC for each curve is printed in the panel.*
 
 <table>
 <tr>
-<td width="33%">
+<td width="50%">
 
-**Confusion matrix**
+**Prediction probabilities on the test set**
 
-<img src="screenshots/confusion_matrix.png" alt="Confusion Matrix" style="max-width: 100%; height: auto;">
+<img src="screenshots/prediction_probabilities_barplot.png" alt="Prediction probabilities" width="100%">
 
-</td>
-<td width="33%">
-
-**DMR barplot**
-
-<img src="screenshots/dmr_barplot.png" alt="DMR Barplot" style="max-width: 100%; height: auto;">
+*How confident the classifier is when predicting each held-out group.*
 
 </td>
-<td width="33%">
+<td width="50%">
 
-**Group methylation summary**
+**UMAP of the samples using the 5 markers**
 
-<img src="screenshots/group_methylation_summary.png" alt="Group Methylation" style="max-width: 100%; height: auto;">
+<img src="screenshots/umap_methylation.png" alt="UMAP" width="100%">
 
-</td>
-</tr>
-<tr>
-<td width="33%">
-
-**Methylation heatmap**
-
-<img src="screenshots/methylation_heatmap.png" alt="Heatmap" style="max-width: 100%; height: auto;">
-
-</td>
-<td width="33%">
-
-**Prediction probabilities**
-
-<img src="screenshots/prediction_probabilities_barplot.png" alt="Predictions" style="max-width: 100%; height: auto;">
-
-</td>
-<td width="33%">
-
-**Random Forest — example decision tree**
-
-<img src="screenshots/rf_decision_tree_example.png" alt="RF example decision tree" style="max-width: 100%; height: auto;">
-
-*Illustrative classification tree for the selected DMR features*
-
-</td>
-</tr>
-<tr>
-<td colspan="3">
-
-**Genome-wide DMR Manhattan plot**
-
-<img src="screenshots/manhattan_plot.png" alt="Manhattan Plot" style="max-width: 100%; height: auto;">
-
-</td>
-</tr>
-<tr>
-<td colspan="3">
-
-**CpG-level profile (DMR #4)**
-
-<img src="screenshots/dmr_cpg_profile.png" alt="CpG Profile" style="max-width: 100%; height: auto;">
+*Low-dimensional view of how well the 5 markers separate Control, Suspected and Infected birds.*
 
 </td>
 </tr>
 </table>
 
-
-### From MethylSense_reviewer.R
-
-Model evaluation plots generated when reviewing a trained model.
+### Markers
 
 <table>
 <tr>
-<td width="50%">
+<td width="33%">
 
-**UMAP dimensionality reduction**
+**Methylation of each DMR**
 
-<img src="screenshots/umap_methylation.png" alt="UMAP" style="max-width: 100%; height: auto;">
+<img src="screenshots/dmr_barplot.png" alt="DMR barplot" width="100%">
 
-*Sample clustering based on methylation biomarkers*
-
-</td>
-<td width="50%">
-
-**Multiclass ROC curves**
-
-<img src="screenshots/roc_curves.png" alt="ROC Curves" style="max-width: 100%; height: auto;">
-
-*One-vs-rest AUC for each class*
+*Mean methylation per group across each selected marker.*
 
 </td>
-</tr>
-<tr>
-<td width="50%">
+<td width="33%">
 
-**DMR marker stability**
+**Raincloud at the top marker**
 
-<img src="screenshots/bootstrap_selection_frequencies.png" alt="Bootstrap Stability" style="max-width: 100%; height: auto;">
+<img src="screenshots/group_methylation_summary.png" alt="Raincloud at the top marker" width="100%">
 
-*Bootstrap selection frequency for each DMR marker*
+*Raw bird values, a slim boxplot and a half-violin for the strongest marker, with Kruskal-Wallis and pairwise stars.*
 
 </td>
-<td width="50%">
+<td width="33%">
 
-**Marker effect size vs stability**
+**Heatmap**
 
-<img src="screenshots/marker_stability.png" alt="Effect Size vs Stability" style="max-width: 100%; height: auto;">
+<img src="screenshots/methylation_heatmap.png" alt="Methylation heatmap" width="100%">
 
-*DMR selection consistency against methylation difference*
+*Sample-by-marker clustering of the 5 chosen DMRs.*
 
 </td>
 </tr>
 <tr>
-<td width="50%">
+<td width="50%" colspan="1">
 
-**Preanalytic QC - technical covariate associations**
+**Bootstrap selection frequency**
 
-<img src="screenshots/lmm_associations_summary.png" alt="LMM Associations Summary" style="max-width: 100%; height: auto;">
+<img src="screenshots/bootstrap_selection_frequencies.png" alt="Bootstrap stability" width="100%">
 
-*Linear model analysis of technical covariates vs DMR methylation with FDR correction*
+*How often each marker survives bootstrap resampling (dashed line at 70%).*
 
 </td>
-<td width="50%">
+<td width="50%" colspan="2">
+
+**Stability against effect size, with each DMR labelled**
+
+<img src="screenshots/marker_stability.png" alt="Effect size vs stability" width="100%">
+
+*Ideal biomarkers sit in the top right: large methylation shift and high stability.*
+
+</td>
+</tr>
+</table>
+
+**CpG-level profile with gene annotation** (`--cpg_report --gtf_file`)
+
+<img src="screenshots/dmr_cpg_profile.png" alt="CpG profile" width="75%">
+
+*The window is chr4:33,770,000-33,775,000. Genes and regulatory features sit on the genomic ruler, each bird is a row in the middle, and the curves are group means with a standard-error band. The lollipops are the Infected-minus-Control difference at each CpG.*
+
+### Genome-wide view
+
+**DMR Manhattan plot**
+
+<img src="screenshots/manhattan_plot.png" alt="Manhattan plot" width="100%">
 
 **CpG-level Manhattan plot**
 
-<img src="screenshots/cpg_manhattan_plot.png" alt="CpG Manhattan" style="max-width: 100%; height: auto;">
-
-*Genome-wide significance of individual CpG sites within DMRs*
-
-</td>
-</tr>
-</table>
-
-
-### From MethylSense_general_data_overview.R
-
-Exploratory plots providing a landscape view of DMR results.
+<img src="screenshots/cpg_manhattan_plot.png" alt="CpG Manhattan plot" width="100%">
 
 <table>
 <tr>
@@ -560,597 +400,357 @@ Exploratory plots providing a landscape view of DMR results.
 
 **Volcano plot**
 
-<img src="screenshots/volcano_plot.png" alt="Volcano Plot" style="max-width: 100%; height: auto;">
+<img src="screenshots/volcano_plot.png" alt="Volcano plot" width="100%">
 
-*Effect size vs significance with top DMRs labeled*
+*Effect size against statistical significance, with the strongest DMRs labelled.*
 
 </td>
 <td width="50%">
 
-**Methylation by infection status**
+**Methylation by group**
 
-<img src="screenshots/ridge_methylation.png" alt="Ridge Methylation" style="max-width: 100%; height: auto;">
+<img src="screenshots/ridge_methylation.png" alt="Ridge plot" width="100%">
 
-*Ridge plot of methylation distribution by group*
+*Each row is one of the five markers. The dotted line is the group mean, and the percentages on the right are the signed methylation difference.*
 
 </td>
 </tr>
 </table>
 
+### Quality control
+
+**Technical variables against the markers**
+
+<img src="screenshots/lmm_associations_summary.png" alt="Technical covariate associations" width="70%">
+
+*Linear models test every pre-analytical variable against every marker with FDR correction. All grey bars is the boring, wonderful result you want: none of the technical variables explains the markers.*
+
+<details>
+<summary>Example classification tree</summary>
+
+<img src="screenshots/rf_decision_tree_example.png" alt="Example classification tree" width="100%">
+
+*An illustrative tree of depth 3 fitted to the same 5 markers. It shows one way the panel can separate the groups.*
+
+</details>
+
+Each script generates many more figures than shown here, so poke around the output directories for the full set.
 
 ---
 
-## Pipeline Components
+## Output folders
 
-<img src="logos/methylsense_architecture_simple.svg" alt="MethylSense Architecture" style="max-width: 650px; width: 100%; height: auto;">
-
-### Core scripts
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Script</th>
-<th style="padding: 8px; text-align: left;">Purpose</th>
-<th style="padding: 8px; text-align: left;">Key Output</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">MethylSense_load_data.R</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Preprocess BED files into methylKit format</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">qs2 methylRawList object</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">MethylSense_analysis.R</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">DMR detection and ML model training</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Trained models, DMR coordinates</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">MethylSense_predict.R</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Clinical diagnosis of new samples</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Predictions with confidence scores</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">MethylSense_reviewer.R</td><td style="padding: 8px;">Clinical interpretation and reporting</td><td style="padding: 8px;">Evaluation reports and figures</td></tr>
-</tbody>
-</table>
-
-
-### Optional scripts
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Script</th>
-<th style="padding: 8px; text-align: left;">Purpose</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">MethylSense_general_data_overview.R</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Data quality assessment and exploratory visualisation</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">MethylSense_installer.R</td><td style="padding: 8px;">Complete package installer with verification</td></tr>
-</tbody>
-</table>
-
-
-### Available machine learning models
-
-MethylSense supports nine machine learning algorithms, implemented through the caret framework (Kuhn, 2008):
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Model</th>
-<th style="padding: 8px; text-align: left;">Code</th>
-<th style="padding: 8px; text-align: left;">Speed</th>
-<th style="padding: 8px; text-align: left;">Best Use Case</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Random Forest</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">rf</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Medium</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">General purpose, feature importance analysis</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Support Vector Machine</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">svm</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Medium</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">High accuracy classification</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">XGBoost</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">xgboost</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Medium</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Best overall accuracy</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Elastic Net</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">glmnet</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Fast</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Biomarker discovery, interpretable models</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Neural Network</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">nnet</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Medium</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Complex non-linear patterns</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">k-Nearest Neighbours</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">knn</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Fast</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Simple datasets, baseline comparisons</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Linear Discriminant Analysis</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">lda</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Fast</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Highly interpretable results</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Naive Bayes</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">nb</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Fast</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Baseline comparisons</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">Fast Random Forest</td><td style="padding: 8px;">ranger</td><td style="padding: 8px;">Fast</td><td style="padding: 8px;">Large datasets</td></tr>
-</tbody>
-</table>
-
-
-Model shortcuts: --models all, --models fast, --models biomarker
-
----
-
-## Output Structure
-
-### After MethylSense_analysis.R
+### After `MethylSense_analysis.R`
 
 ```
-output_directory/
-├── analysis_summary.csv          # Complete results for all models
-├── analysis_settings.txt         # Reproducibility settings
-├── ANALYSIS_REPORT.md            # Summary report (Markdown)
-├── ANALYSIS_REPORT.html          # Summary report (HTML)
-├── run_log.txt                   # Complete execution log
-├── ml_training_logs/             # Detailed ML training diagnostics
-├── train_test_splits/            # Data partition information
-├── precomputed_data/             # Cached intermediate results
-├── complete_dmr_datasets/        # DMR statistics per window size
-├── cv_analysis_plots/            # Cross-validation visualisations
-└── models/                       # Trained model files
-    ├── rf_model/
-    │   ├── model.rds             # Serialised model object
-    │   ├── dmr_coords.csv        # DMR coordinates used
-    │   └── model_summary.txt     # Model performance summary
-    ├── svm_model/
-    └── xgboost_model/
+training_bed_q0050_.../
+├── 00_how_to_read.txt            # Read this first
+├── report/                       # Ranked models, open the HTML
+│   ├── ANALYSIS_REPORT.html      # Ranks every model and shows the no-leakage check
+│   ├── ANALYSIS_REPORT.md
+│   ├── analysis_summary.csv      # One row per model and marker count
+│   └── analysis_settings.txt     # Exact parameters and command
+├── log/
+│   └── run_log.txt
+├── train_and_test_animals/       # Which animals trained each model, and which were held out
+├── marker_selection_check/       # With --no_leakage: windows chosen inside each training set
+├── methylation_at_each_cpg/      # With --cpg_report: methylation at every CpG
+└── windows_5kb/                  # One folder per window size
+    ├── differential_methylation/
+    │   ├── tables/               # Which regions differ, and by how much
+    │   └── plots/                # Manhattan plot
+    └── lda/                      # One folder per model
+        └── markers_5/            # This model, using 5 windows
+            ├── model.rds
+            ├── feature_medians.csv
+            ├── model_summary.txt
+            ├── windows_in_this_model/
+            │   ├── tables/       # Coordinates and methylation values
+            │   └── plots/        # Bar plot, heatmap, group summary
+            ├── predictions/
+            │   ├── tables/       # Calls for animals the model did not train on
+            │   └── plots/        # ROC, precision-recall, confusion matrix
+            ├── repeated_splits/
+            │   ├── tables/
+            │   └── plots/
+            └── random_forest/    # Only when the model is a random forest
+                └── plots/
 ```
 
-### After MethylSense_reviewer.R
+### After `MethylSense_reviewer.R`
 
 ```
-report_directory/
-├── MODEL_EVALUATION_REPORT.md    # Comprehensive clinical report
-├── MODEL_EVALUATION_REPORT.html  # Interactive HTML version
-├── MODEL_EVALUATION_REPORT.pdf   # Publication-ready PDF
-├── figures/                      # All visualisations
-│   ├── roc_curves/
-│   ├── confusion_matrices/
-│   ├── feature_importance/
-│   └── methylation_heatmaps/
-└── tables/                       # Summary statistics
+report/
+├── MODEL_EVALUATION_REPORT.html  # Start here: full clinical and statistical review
+├── MODEL_EVALUATION_REPORT.md
+├── ANALYSIS_SUMMARY.txt
+├── figures/                      # Every figure embedded in the report
+├── model_performance/            # Confusion matrix, ROC, one-vs-rest metrics
+├── marker_stability/             # Bootstrap selection frequency and fragility
+├── batch_effects/                # PCA and UMAP coloured by each covariate
+├── preanalytic_qc/               # Technical variables tested against markers
+├── dmr_network/                  # Co-methylation network of the selected markers
+└── qc_checks/
 ```
 
 ---
 
-## Command-Line Reference
+## Command-line reference
 
-All MethylSense scripts support `--help` to display full parameter lists. This section documents parameters for publication reporting and advanced usage.
+Every script prints its complete list of flags with `--help`. The tables below are grouped by task and tucked into collapsible sections so your scroll wheel survives the page. Click any script to expand it.
 
-### MethylSense_load_data.R
+<details>
+<summary><b>MethylSense_load_data.R</b>: read bedMethyl files into a verified methylKit object</summary>
 
-Reads modkit bedMethyl files into a methylKit methylRawList and verifies the saved object against the raw files (version 6.1.4).
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--species` | required | Species to load, matching the sample sheet |
+| `--sample_sheet` | required | Sample sheet (Excel or CSV) |
+| `--bed_dir` | required | Folder with the bedMethyl files named in `bedFileOrg` |
+| `--output_dir` | required | Writes the `.qs2` object, `*_load_QC_report.txt`, `*_load_QC.csv` and `*_preprocessing_summary.txt`. A failed check renames the object `*_QC_FAILED.qs2` and stops the run. |
+| `--assembly` | auto | Genome assembly name |
+| `--cores` | 20 | CPU cores |
+| `--min_coverage` | 1 | Minimum reads per CpG (modified plus unmodified). 0 keeps sites with no reads. |
+| `--mod_code` | auto | Modification code in column 4. `auto` uses the only code, or `m` (5mC) when there are several. Files made with `--combine-mods` use `C`. |
+| `--mapq_column` | none | Sample sheet column with each sample's mean MAPQ. Use with `--min_mapq`. |
+| `--min_mapq` | none | Keep samples with mean MAPQ at or above this value. Dropped samples are listed in the summary. |
+| `--allow_missing` | off | Continue without samples whose file is missing, instead of stopping |
+| `--write_nond` | off | Also write a legacy 8-column `*_CpG_nonD.txt` file per sample |
+| `--keep_first` | off | Treat repeated sites as version 6.0.3 did, keeping the first row. Also writes the nonD files. |
+| `--force_convert` | off | Ignored since 6.1.0. Accepted so older job scripts still run. |
+| `--no_parallel` | off | Disable parallel processing |
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--species</td><td style="padding: 10px;">string</td><td style="padding: 10px;">required</td><td style="padding: 10px;">Species name (must match sample sheet)</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--sample_sheet</td><td style="padding: 10px;">file</td><td style="padding: 10px;">required</td><td style="padding: 10px;">Path to sample metadata (Excel or CSV)</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--bed_dir</td><td style="padding: 10px;">dir</td><td style="padding: 10px;">required</td><td style="padding: 10px;">Directory containing the bedMethyl files named in <code>bedFileOrg</code></td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--output_dir</td><td style="padding: 10px;">dir</td><td style="padding: 10px;">required</td><td style="padding: 10px;">Output directory. Writes the .qs2 object, <code>*_load_QC_report.txt</code>, <code>*_load_QC.csv</code> and <code>*_preprocessing_summary.txt</code>. A failed check renames the object <code>*_QC_FAILED.qs2</code> and stops the run.</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--assembly</td><td style="padding: 10px;">string</td><td style="padding: 10px;">auto</td><td style="padding: 10px;">Genome assembly name</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--cores</td><td style="padding: 10px;">int</td><td style="padding: 10px;">20</td><td style="padding: 10px;">Number of CPU cores for parallel processing</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--min_coverage</td><td style="padding: 10px;">int</td><td style="padding: 10px;">1</td><td style="padding: 10px;">Minimum read coverage per CpG site (modified plus unmodified reads). 0 keeps sites with no reads.</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--mod_code</td><td style="padding: 10px;">string</td><td style="padding: 10px;">auto</td><td style="padding: 10px;">Modification code in bedMethyl column 4 to load. <code>auto</code> uses the only code in the file, or <code>m</code> (5mC) when several codes are present. When several codes are present without <code>m</code>, the run stops and asks for this option. Files made with <code>--combine-mods</code> use <code>C</code>.</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--mapq_column</td><td style="padding: 10px;">string</td><td style="padding: 10px;">none</td><td style="padding: 10px;">Sample-sheet column with each sample's mean MAPQ. Any column name is accepted. Must be paired with <code>--min_mapq</code>. Filtering happens after the species filter and before any bedMethyl file is read. A missing column stops the run. Missing or non-numeric values are dropped. Dropped sample IDs are printed and written to the preprocessing summary.</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--min_mapq</td><td style="padding: 10px;">numeric</td><td style="padding: 10px;">none</td><td style="padding: 10px;">Keep samples whose mean MAPQ is greater than or equal to this value. Must be paired with <code>--mapq_column</code>. If no sample passes, the run stops.</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--allow_missing</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Continue without samples whose bedMethyl file is missing. By default a missing file stops the run. Skipped samples are listed in the QC report.</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--force_convert</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Ignored since 6.1.0, which writes no converted files. Accepted so older job scripts still run.</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--write_nond</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Also write one legacy 8-column <code>*_CpG_nonD.txt</code> file per sample into the output directory. <code>freqC</code> is the methylated percent from column 12. A repeated chromosome and start keeps the first row. The qs2 object is unchanged, and these files are not read back.</td></tr>
-<tr style="border-bottom: 1px solid #ddd;"><td style="padding: 10px;">--traditional</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Build the qs2 object the way version 6.0.3 did for a repeated site: keep the first count for a chromosome and start, and drop later rows. Also writes the nonD files. Without this flag, differing counts are added and both strands are kept.</td></tr>
-<tr><td style="padding: 10px;">--no_parallel</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Disable parallel processing</td></tr>
-</tbody>
-</table>
-
-
-**Example:**
+Example with sample-level MAPQ filtering:
 
 ```bash
 Rscript MethylSense_load_data.R \
-  --species "Gallus_gallus" \
+  --species Gallus_gallus \
   --sample_sheet ./samples.xlsx \
   --bed_dir ./bed_files \
   --output_dir ./preprocessed \
-  --cores 8
-```
-
-**Example with sample-level MAPQ filtering** (keep only samples whose mean mapping quality is 25 or better, read from the `mean_mapping_quality` column of the sample sheet):
-
-```bash
-Rscript MethylSense_load_data.R \
-  --species "Gallus_gallus" \
-  --sample_sheet ./samples.xlsx \
-  --bed_dir ./bed_files \
-  --output_dir ./preprocessed \
-  --mapq_column "mean_mapping_quality" \
+  --mapq_column mean_mapping_quality \
   --min_mapq 25 \
   --cores 8
 ```
 
-#### bedMethyl columns
+**How bedMethyl columns are used.** Files come straight from `modkit pileup` ([column definitions](https://github.com/nanoporetech/modkit#description-of-bedmethyl-output)). Files with 13 or 18 columns, plain or `.gz`, are accepted, including older modkit files that separate columns 10 to 18 with spaces. Column 11 may be a percent or a fraction, and is used only to confirm column 12. A swapped file or counts that do not add up stop the run. Repeated rows for the same site and strand are merged, which is reported as a warning. Both strands are kept. Rebuild objects made before 6.1.0.
 
-Files are read directly from `modkit pileup` ([bedMethyl column definitions](https://github.com/nanoporetech/modkit#description-of-bedmethyl-output)). Plain or `.gz` files with 13 or 18 columns are accepted, including older modkit files that separate columns 10 to 18 with spaces. Column 11 may be a percent or a fraction. It is checked against column 12 / column 10 and is not stored. A swapped file stops the run. A file that is only closer to column 12, such as the simulated example data, passes with a warning. Counts that do not add up also stop the run. Repeated rows for the same site and strand are collapsed, with identical copies kept once and different counts added, and this is reported as a warning. Both strands are kept. The saved object is read back and compared site by site. A warning is valid but unusual. A failure renames the object `*_QC_FAILED.qs2`. Rebuild objects made before 6.1.0.
-
-| bedMethyl column | modkit name | Stored in methylKit as |
-|------------------|-------------|------------------------|
+| Column | modkit name | Stored as |
+|--------|-------------|-----------|
 | 1 | chrom | `chr` |
 | 2 | start (0-based) | `start` (end is start + 1) |
 | 4 | modification code | one code, set with `--mod_code` |
 | 6 | strand | `strand` (`-` stays `-`, anything else is `+`) |
-| 10 | N valid coverage | not stored, used to check the counts |
+| 10 | N valid coverage | not stored, used to check counts |
 | 11 | fraction modified | not stored, used to confirm column 12 |
 | 12 | N mod | `numCs`, methylated reads |
 | 13 | N canonical | `numTs`, unmethylated reads |
-| 14 | N other mod | not stored, used to check the counts |
+| 14 | N other mod | not stored, used to check counts |
 
-Coverage is `numCs + numTs`. This equals column 10 unless column 14 holds other modifications, which are left out. Sites below `--min_coverage` are dropped.
+Coverage is `numCs + numTs`. This equals column 10 unless column 14 holds other modifications, which are left out.
 
----
+</details>
 
-### MethylSense_analysis.R
+<details>
+<summary><b>MethylSense_analysis.R</b>: find DMRs and train models</summary>
 
-Main analysis script for DMR detection and ML classifier training.
+**Input and models**
 
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--qs_file` | required | The `.qs2` object from load_data |
+| `--output_dir` | required | Output folder prefix |
+| `--window_file` | | One window BED file, such as `windows_5kb.bed` |
+| `--bed_files` | | Several window BED files, comma-separated |
+| `--region_dir` | | A folder of window BED files |
+| `--sample_sheet` | | Sample sheet, needed for `--covariate_cols` |
+| `--models` | `rf,glmnet,xgboost` | Models to train (see the model table below) |
+| `--marker_range` | `2:50` | Marker panel sizes to train, as min:max |
+| `--cores` | 8 | CPU cores |
 
-**Core parameters**
+**Groups**
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--qs_file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Path to preprocessed methylRawList .qs2 file</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--sample_sheet</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Sample metadata (Excel/CSV) for covariate adjustment</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--output_dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Output directory for results</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--window_file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Path to a single genomic window BED file (e.g., windows_5kb.bed)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--bed_files</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Comma-separated BED files for genomic windows (alternative to --window_file)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--region_dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Directory containing multiple window BED files (alternative to --window_file)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--models</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">rf,svm,glmnet,nnet,knn,lda,nb</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">ML models to train</td></tr>
-<tr><td style="padding: 10px;">--cores</td><td style="padding: 10px;">int</td><td style="padding: 10px;">4</td><td style="padding: 10px;">CPU cores for parallel model training</td></tr>
-</tbody>
-</table>
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--group_names` | auto | Group names in code order, which also sets the plot order |
+| `--group_colors` | auto | Colours in the same order as the names |
+| `--positive_class` | required | The case group. The run stops if this is omitted. |
+| `--reference_class` | required | The control group. The difference and the q-value are the case minus this group. The marker file stores it as `negative_class`. |
+| `--omnibus` | off | Select DMRs with an any-group test. The q-value asks whether any group differs. The difference is the spread across groups, and `--hyper_threshold` is the minimum spread. The classifier still uses `--positive_class`. |
+| `--treatment_mapping` | | Explicit codes, such as `0=Control,1=Infected` |
+| `--min_group_size` | 4 | Minimum samples per group |
+| `--allow_small_groups` | off | Allow smaller groups (results may be unreliable) |
 
+**Validation**
 
-**Treatment group options**
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--test_ratio` | 0.3 | Share of samples held out as the independent test set |
+| `--train_test_file` | | Excel file with a predefined train and test split |
+| `--cv_repeats` | 10 | Monte Carlo CV repeats. 0 turns CV off. |
+| `--nested_cv` | off | Also run nested CV, which retunes the model inside each training set |
+| `--nested_cv_repeats` | 1 | Repeats of the whole nested CV with new seeds. Use 5 for publication. |
+| `--no_leakage` | off | Also repeat the DMR test inside each CV training set (see [below](#training-set-marker-check---no_leakage)) |
+| `--min_accuracy` | 0.7 | Models below this test accuracy are not saved |
+| `--reproducible` | off | Fixed random seeds |
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--group_names</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">auto</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Custom group names, comma-separated</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--group_colors</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">auto</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Custom colours matching group_names</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--positive_class</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Name of positive class for binary metrics</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--treatment_mapping</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Map numeric codes to names (e.g., 0=Control,1=Infected)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--min_group_size</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">4</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Minimum samples per group</td></tr>
-<tr><td style="padding: 10px;">--allow_small_groups</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Allow groups with fewer samples (risky)</td></tr>
-</tbody>
-</table>
+**DMR detection**
 
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--qval`, `--qvalue_threshold` | 0.05 | FDR cutoff for a DMR |
+| `--overdispersion` | none | `none` (binomial test), `MN`, or `shrinkMN` |
+| `--min_coverage` | 10 | Minimum covered bases in a window |
+| `--hyper_threshold` | 5.0 | Minimum difference (%) for a hypermethylated DMR |
+| `--hypo_threshold` | -2.0 | Maximum difference (%) for a hypomethylated DMR |
+| `--disable_meth_filter` | off | Use the q-value only |
+| `--covariate_cols` | | Sample sheet columns to adjust for, such as `Batch,Study` |
+| `--exclude_sex_chroms` | off | Leave out X, Y, Z and W |
+| `--filter_standard_chroms` | off | Keep chromosomes 1 to 99 and the sex chromosomes |
+| `--min_samples_per_region` | 1.0 | Minimum share of samples covering a window |
 
-**Cross-validation & performance**
+**Figures**
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--cv_folds</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">10</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Cross-validation folds</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--cv_repeats</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">0</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Number of CV repetitions (5-10 recommended for publication)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--nested_cv</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Enable nested cross-validation (gold standard for publication)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--nested_cv_repeats</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">1</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Number of times to repeat the entire nested k-fold CV with different seeds. For publication: use 5. Total evaluations = cv_repeats × nested_cv_repeats</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--test_ratio</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">0.3</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Proportion of data for test set (70:30 train:test split)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--train_test_file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Excel file with predefined train/test splits</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--min_accuracy</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">0.7</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Minimum accuracy to save trained models</td></tr>
-<tr><td style="padding: 10px;">--reproducible</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Fixed seeds for reproducibility</td></tr>
-</tbody>
-</table>
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--plot_format` | png | `png`, `jpeg`, `svg`, `all`, or a pair such as `png,svg` |
+| `--plot_dpi` | 300 | Resolution |
+| `--plot_style` | nature | `nature`, `clean`, `prism`, `bmj` or `minimal`. Used when the figures stay in R. |
+| `--plot_engine` | auto | `auto` redraws the main figures in Python when matplotlib is available. `python` or `r` force one engine. |
+| `--cpg_report` | off | CpG-level table, Manhattan plot and profiles of the top DMRs. Memory hungry on large data. |
+| `--cpg_top_dmrs` | 20 | Number of DMRs that get a CpG profile |
+| `--gtf_file` | | GTF file for the gene track in CpG profiles |
+| `--no_plots` | off | Skip all figures |
 
+**Other**
 
-**DMR detection & filtering**
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--force_ml` | off | Re-run even when cached results exist |
+| `--verbose` | off | More output |
+| `--debug` | off | Debug mode |
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--qvalue_threshold</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">0.05</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">FDR threshold for DMR significance</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--min_coverage</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">20</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Minimum read coverage per CpG</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--hyper_threshold</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">5.0</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Minimum % for hypermethylated DMRs</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--hypo_threshold</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">-2.0</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Maximum % for hypomethylated DMRs</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--disable_meth_filter</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Disable methylation filtering (q-value only)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--covariate_cols</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Comma-separated sample sheet columns for DMR covariate adjustment (e.g., 'Batch,Study')</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--exclude_sex_chroms</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Exclude X, Y, Z, W chromosomes from markers</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--filter_standard_chroms</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Filter to standard chromosomes only (1-99 + sex)</td></tr>
-<tr><td style="padding: 10px;">--min_samples_per_region</td><td style="padding: 10px;">float</td><td style="padding: 10px;">1.0</td><td style="padding: 10px;">Minimum sample fraction per region</td></tr>
-</tbody>
-</table>
+**Available models**
 
+| Model | Code | Speed | Good for |
+|-------|------|-------|----------|
+| Random forest | `rf` | Medium | General use and feature importance |
+| Fast random forest | `ranger` | Medium | Large datasets |
+| Support vector machine | `svm` | Slow | Non-linear boundaries |
+| XGBoost | `xgboost` | Slow | Gradient boosting |
+| Elastic net | `glmnet` | Fast | Sparse, interpretable marker panels |
+| Linear discriminant analysis | `lda` | Fast | Small, well-separated panels |
+| Logistic regression | `logreg` | Fast | Linear baseline |
+| Naive Bayes | `nb` | Fast | Baseline |
+| k-nearest neighbours | `knn` | Fast | Baseline |
+| Neural network | `nnet` | Medium | Complex non-linear patterns |
 
-**Marker set size**
+Shortcuts for `--models`: `all` (every model), `fast` (knn, lda, glmnet, nb, logreg), `interpretable` (glmnet, lda, nb, logreg) and `biomarker` (xgboost, rf, glmnet, ranger, svm).
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--max_markers</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">100</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Maximum number of DMRs to use as features</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--min_markers</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">8</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Minimum number of DMRs to start training</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--marker_step</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">1</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Step size for marker iteration</td></tr>
-<tr><td style="padding: 10px;">--marker_range</td><td style="padding: 10px;">string</td><td style="padding: 10px;">—</td><td style="padding: 10px;">Alternative: specify range as min:max (e.g., 2:50)</td></tr>
-</tbody>
-</table>
-
-
-**Plot output**
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--create_plots</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">true</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Generate visualisations</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--no_plots</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Disable plot generation</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--plot_format</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">png</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Output format: png, jpg, svg, pdf, all</td></tr>
-<tr><td style="padding: 10px;">--plot_dpi</td><td style="padding: 10px;">int</td><td style="padding: 10px;">300</td><td style="padding: 10px;">Resolution (300 standard, 600 high-res, 150 draft)</td></tr>
-</tbody>
-</table>
-
-
-**Other options**
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--force_ml</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Force re-run even with cached results</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--verbose</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Enable verbose output</td></tr>
-<tr><td style="padding: 10px;">--debug</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Enable debug mode</td></tr>
-</tbody>
-</table>
-
-
-**Model shortcuts:** `--models all` (all 9), `--models fast` (glmnet,ranger,lda,nb), `--models biomarker` (glmnet,rf)
-
-
-**Example — Full research analysis (Drag et al. 2025 setup):**
+Example matching Drag et al. (2025):
 
 ```bash
 Rscript MethylSense_analysis.R \
   --qs_file ./preprocessed/Chicken_n124.qs2 \
   --output_dir ./results/Chicken_Aspergillosis \
   --region_dir ./windowed_genomes \
-  --group_names 'Control,Aspergillus_Infected' \
-  --group_colors 'darkgreen,darkred' \
-  --positive_class 'Aspergillus_Infected' \
+  --group_names Control,Aspergillus_Infected \
+  --positive_class Aspergillus_Infected \
+  --reference_class Control \
   --treatment_mapping '0=Control,1=Aspergillus_Infected' \
+  --models nnet,glmnet,lda,knn,rf,nb,svm \
+  --marker_range 2:50 \
   --min_accuracy 0.8 \
-  --marker_range '2:50' \
   --hyper_threshold 5.0 --hypo_threshold -2.0 \
   --min_coverage 10 \
-  --cv_repeats 10 --nested_cv --nested_cv_repeats 5 \
   --test_ratio 0.4 \
+  --cv_repeats 10 --nested_cv --nested_cv_repeats 5 \
+  --no_leakage \
   --exclude_sex_chroms --filter_standard_chroms \
-  --models 'nnet,glmnet,lda,knn,rf,nb,svm' \
-  --cores 8 \
-  --plot_format 'all' --plot_dpi 300 \
-  --force_ml
+  --plot_format all \
+  --cores 8
 ```
 
-**Example — Quick test run:**
+</details>
 
-```bash
-Rscript MethylSense_analysis.R \
-  --qs_file ./data.qs2 \
-  --output_dir ./quick_test \
-  --group_names Control,Disease \
-  --models fast \
-  --max_markers 20
-```
+<details>
+<summary><b>MethylSense_reviewer.R</b>: evaluate one model in depth</summary>
 
----
+**Input**
 
-### MethylSense_predict.R
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--model_dir` | required | A `markers_N` folder from the analysis |
+| `--qs_file` | required | The `.qs2` object used for training |
+| `--sample_sheet` | required | Sample sheet |
+| `--sample_id_column` | `SampleID` | Column with sample IDs (`ID` in the example data) |
+| `--treatment_column` | `treatment` | Column with group labels (`Infection` in the example data) |
+| `--output_dir` | `model_evaluation` | Output folder |
+| `--data_dir` | | Folder with the train and test files, if not in `--model_dir` |
+| `--model_name` | auto | Name used in the report title |
+| `--n_cores` | 4 | CPU cores |
+| `--verbose` | off | More output |
 
-Applies trained models to classify new samples.
+**Statistics**
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--qs_file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Path to preprocessed samples (.qs2)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--model_dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Directory containing trained model</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--output_dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Output directory for predictions</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--sample_ids</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">all</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Comma-separated sample IDs to predict</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--min_coverage</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">10</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Minimum coverage per CpG</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--confidence_threshold</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">0.7</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Confidence threshold for classification</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--plots</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Generate diagnostic plots</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--batch_mode</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Batch mode (suppress individual plots)</td></tr>
-<tr><td style="padding: 10px;">--verbose</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Enable verbose output</td></tr>
-</tbody>
-</table>
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--bootstrap_iterations` | 500 | Bootstrap resamples for marker stability |
+| `--stability_threshold` | 0.70 | Selection frequency for a stable marker |
+| `--effect_size_threshold` | 2.0 | Effect size (%) marked on the stability plot |
+| `--min_effect_size` | 5.0 | Minimum methylation difference (%) |
+| `--multiple_testing` | fdr | `fdr`, `bonferroni`, `holm`, `BY` or `none` |
+| `--significance_threshold` | 0.05 | P-value threshold |
+| `--stratified_cv_folds` | 5 | Folds for the reviewer's own CV |
+| `--cv_repeats` | 3 | Repeats for the reviewer's own CV |
+| `--control_group` | auto | Reference group for logistic regression |
 
-**Example:**
+**Technical variables and time**
 
-```bash
-Rscript MethylSense_predict.R \
-  --qs_file ./new_samples/samples.qs2 \
-  --model_dir ./results/rf/markers_10 \
-  --output_dir ./predictions \
-  --plots --confidence_threshold 0.8
-```
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--batch_column` | | Batch or platform column |
+| `--storage_column` | | Storage time column |
+| `--technical_covariates` | | Other technical columns, comma-separated |
+| `--lmm_n_markers` | all | Number of markers tested against technical variables |
+| `--date_column` | | Collection date column |
+| `--time_analysis` | | Time point column, for longitudinal data |
+| `--time_categorical` | off | Treat time as categories |
 
----
+**Annotation and networks**
 
-### MethylSense_reviewer.R
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--enable_feature_annotation` | off | Annotate DMRs with genomic features |
+| `--gtf_file` | | GTF or GFF file with genes |
+| `--regulatory_gff` | | Regulatory features (enhancers, CTCF) |
+| `--emar_gff` | | EMAR regions |
+| `--open_chromatin_bed` | | Open chromatin regions |
+| `--chromatin_flank_bp` | 2000 | Flank around open chromatin regions |
+| `--gene_window` | 10000000 | Distance (bp) for nearest genes |
+| `--enable_gene_annotation` | off | Gene annotation through biomaRt |
+| `--species` | | Species for annotation, such as `Gallus gallus` |
+| `--functional_enrichment` | off | Functional enrichment |
+| `--enable_wgcna` | off | WGCNA co-methylation network |
+| `--prepare_pcr` | off | Primer design links for the top DMRs |
+| `--pcr_n_dmrs` | 20 | DMRs to prepare for PCR |
 
-Generates comprehensive model evaluation reports for publication.
+**Report and figures**
 
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--generate_markdown` | on | Markdown and HTML report |
+| `--generate_pdf` | off | PDF report as well (needs Chrome or Chromium) |
+| `--markdown_title` | auto | Report title |
+| `--markdown_author` | | Author names |
+| `--figure_format` | png | `png`, `jpg`, `svg` or `all` |
+| `--figure_resolution` | 300 | Resolution |
+| `--plot_style` | nature | `nature`, `clean`, `prism`, `bmj` or `minimal`. Used when the figures stay in R. |
+| `--plot_engine` | auto | `auto` redraws the main figures in Python when matplotlib is available. `python` or `r` force one engine. |
+| `--group_colors` | auto | Group colours |
+| `--blind_paths` | off | Hide folder paths in the report |
 
-**Core parameters**
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--model_dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Path to trained model directory</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--qs_file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Path to methylRawList .qs2 file</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--sample_sheet</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Path to sample metadata</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--output_subdir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">model_review</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Output subdirectory name</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--model_name</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">auto</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Custom model name for report title</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--n_cores</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">4</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Number of CPU cores</td></tr>
-<tr><td style="padding: 10px;">--verbose</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Enable verbose output</td></tr>
-</tbody>
-</table>
-
-
-**Statistical analysis**
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--bootstrap_iterations</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">500</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Bootstrap iterations for CI estimation</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--stability_threshold</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">0.70</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Feature stability threshold</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--effect_size_threshold</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">2.0</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Effect size threshold for significance</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--min_effect_size</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">5.0</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Minimum effect size (methylation %)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--multiple_testing</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">fdr</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Correction: fdr, bonferroni, holm, BY, none</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--significance_threshold</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">0.05</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">P-value significance threshold</td></tr>
-<tr><td style="padding: 10px;">--control_group</td><td style="padding: 10px;">string</td><td style="padding: 10px;">auto</td><td style="padding: 10px;">Reference group for logistic regression</td></tr>
-</tbody>
-</table>
-
-
-**Batch & time effects**
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--batch_column</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Column for batch/platform variable</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--storage_column</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Column for storage duration variable</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--date_column</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Column for collection/sampling date</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--time_analysis</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Column for timepoint/longitudinal data</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--time_categorical</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Treat time as categorical (vs continuous)</td></tr>
-<tr><td style="padding: 10px;">--covariate_cols</td><td style="padding: 10px;">string</td><td style="padding: 10px;">—</td><td style="padding: 10px;">Comma-separated column names from sample sheet to adjust for confounders during DMR calling (e.g., Batch,Storage_Days)</td></tr>
-</tbody>
-</table>
-
-
-**Network & annotation**
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--enable_wgcna</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Enable WGCNA co-methylation network analysis</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--enable_gene_annotation</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Enable biomaRt gene annotation</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--species</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Species for annotation (e.g., 'Gallus gallus')</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--enable_feature_annotation</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Enable genomic feature annotation</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--gtf_file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">GTF/GFF file for gene features</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--regulatory_gff</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Regulatory features GFF (enhancers, CTCF)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--emar_gff</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">EMAR regions GFF file</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--open_chromatin_bed</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Open chromatin BED file</td></tr>
-<tr><td style="padding: 10px;">--functional_enrichment</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Enable functional enrichment analysis</td></tr>
-</tbody>
-</table>
-
-
-**PCR validation**
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--prepare_pcr</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Generate PCR primer design links</td></tr>
-<tr><td style="padding: 10px;">--pcr_n_dmrs</td><td style="padding: 10px;">int</td><td style="padding: 10px;">20</td><td style="padding: 10px;">Number of top DMRs for PCR validation</td></tr>
-</tbody>
-</table>
-
-
-**Report output**
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--generate_markdown</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">true</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Generate markdown report</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--generate_pdf</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">flag</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">false</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Generate PDF report</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--markdown_title</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">auto</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Custom report title</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--markdown_author</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">—</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Author name(s) for report</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--figure_format</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">png</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Output format: png, jpg, svg, all</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--figure_resolution</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">300</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Figure resolution (DPI)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--group_colors</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">auto</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Custom colors for PCA/UMAP plots</td></tr>
-<tr><td style="padding: 10px;">--blind_paths</td><td style="padding: 10px;">flag</td><td style="padding: 10px;">false</td><td style="padding: 10px;">Hide full paths in reports for privacy</td></tr>
-</tbody>
-</table>
-
-
-**Example — Full research evaluation (Drag et al. 2025 setup):**
+Example matching Drag et al. (2025):
 
 ```bash
 Rscript MethylSense_reviewer.R \
@@ -1158,344 +758,211 @@ Rscript MethylSense_reviewer.R \
   --qs_file ./preprocessed/Chicken_n124.qs2 \
   --sample_sheet ./AsperMerged_v3.xlsx \
   --model_name "Fast Model Diagnostic Test" \
-  --covariate_cols "SEQUENCER,cfDNA_conc_ng_uL,number_of_reads,mapping_percentage,mean_coverage" \
+  --technical_covariates SEQUENCER,cfDNA_conc_ng_uL,number_of_reads,mapping_percentage,mean_coverage \
   --time_analysis Sample_Week \
-  --enable_wgcna \
   --bootstrap_iterations 1000 \
   --stability_threshold 0.75 \
-  --effect_size_threshold 2.0 \
-  --min_effect_size 5.0 \
-  --multiple_testing fdr \
-  --n_cores 8 \
-  --prepare_pcr \
-  --functional_enrichment \
+  --enable_wgcna --prepare_pcr --functional_enrichment \
   --enable_feature_annotation \
   --gtf_file ./genomes/Gallus_gallus.GRCg7b.108.gtf \
   --regulatory_gff ./genomes/Gallus_gallus.GRCg7b.regulatory_features.gff3 \
   --emar_gff ./genomes/Gallus_gallus.GRCg7b.EMARs.gff \
   --open_chromatin_bed ./genomes/openchrom-union.bed \
-  --figure_format "jpg,svg" \
-  --blind_paths \
-  --generate_pdf \
-  --verbose
+  --figure_format jpg,svg \
+  --blind_paths --generate_pdf \
+  --n_cores 8
 ```
 
-**Example — Quick batch effect check:**
+</details>
 
-```bash
-Rscript MethylSense_reviewer.R \
-  --model_dir ./results/rf/markers_20 \
-  --qs_file ./data.qs2 \
-  --sample_sheet ./metadata.xlsx \
-  --batch_column Platform \
-  --storage_column StorageDays
-```
+<details>
+<summary><b>MethylSense_predict.R</b>: diagnose new samples</summary>
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--qs_file` | required | The `.qs2` object with the new samples |
+| `--model_dir` | required | A `markers_N` folder from the analysis |
+| `--output_dir` | required | Output folder |
+| `--sample_ids` | all | Only predict these samples, comma-separated |
+| `--min_coverage` | 10 | Minimum covered bases in a marker window |
+| `--confidence_threshold` | 0.7 | Minimum top probability for a call |
+| `--plots` | off | Diagnostic plots |
+| `--batch_mode` | off | Skip plots for single samples |
+| `--verbose` | off | More output |
+
+</details>
+
+<details>
+<summary><b>MethylSense_general_data_overview.R</b>: explore the DMR landscape</summary>
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--analysis_dir` | required | The analysis output folder |
+| `--sample_sheet` | required | Sample sheet |
+| `--region_sizes` | 1000,...,25000 | Window sizes (bp) to include |
+| `--infection_col` | `InfectionStatus` | Group column (`Infection` in the example data) |
+| `--sample_id_col` | `Lab_ID` | Sample ID column (`ID` in the example data) |
+| `--study_col` | `STUDY...3` | Study column (`Study` in the example data) |
+| `--species_col` | `Species` | Column used by `--species` |
+| `--species` | all rows | Keep only these species |
+| `--output_dir` | `dmr_landscape_overview` | Output folder |
+| `--group_colors` | auto | `Group=colour,...` or colours in order |
+| `--plot_format` | png | `png`, `jpg`, `svg` or `pdf` |
+| `--plot_style` | nature | `nature`, `clean`, `prism`, `bmj` or `minimal`. Used when the figures stay in R. |
+| `--plot_engine` | auto | `auto` redraws the main figures in Python when matplotlib is available. `python` or `r` force one engine. |
+| `--plot_width`, `--plot_height` | 12, 8 | Size in inches |
+| `--plot_dpi` | 300 | Resolution |
+| `--volcano_meth_threshold` | 5 | Methylation difference (%) in the volcano plot |
+| `--volcano_q_threshold` | 0.05 | Q-value in the volcano plot |
+| `--top_n_label` | 10 | DMRs labelled in the volcano plot |
+| `--heatmap_top_n` | 50 | DMRs in the heatmap |
+| `--generate_pdf` | off | PDF report as well |
+| `--blind_paths` | off | Hide folder paths in the report |
+
+</details>
+
+<details>
+<summary><b>Figures for journals</b></summary>
+
+All scripts write 300 DPI PNG files by default, which already fits most journals. For print submission, request vector files as well:
+
+| Script | Options |
+|--------|---------|
+| `MethylSense_analysis.R` | `--plot_format png,svg --plot_dpi 600` |
+| `MethylSense_reviewer.R` | `--figure_format png,svg --figure_resolution 600` |
+| `MethylSense_general_data_overview.R` | `--plot_format svg --plot_dpi 600` |
+
+Nature and Science prefer vector formats at 300 to 600 DPI. PLoS and BMC accept 300 DPI PNG or TIFF. Elsevier asks for 300 DPI for photos and 1000 DPI for line art.
+
+</details>
 
 ---
 
-### MethylSense_general_data_overview.R
+## How the models are validated
 
-Creates visualisations of the methylation data landscape.
+A diagnostic model is only as trustworthy as the way it was tested. MethylSense scores every model under three schemes and shows all three side by side in the confusion matrices and ROC panels.
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-bottom: 2px solid #333;">
-<th style="padding: 10px; text-align: left;">Parameter</th>
-<th style="padding: 10px; text-align: left;">Type</th>
-<th style="padding: 10px; text-align: left;">Default</th>
-<th style="padding: 10px; text-align: left;">Description</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--analysis_dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">dir</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Path to analysis directory</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--sample_sheet</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">file</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">required</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Path to sample metadata</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--region_sizes</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">1000,5000,10000,15000,20000,25000</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Region sizes (bp)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--plot_format</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">png</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Output format: png, jpg, svg, pdf</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--plot_width</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">12</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Plot width in inches</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--plot_height</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">float</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">8</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Plot height in inches</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--plot_dpi</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">int</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">300</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Resolution for raster formats</td></tr>
-tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--group_colors</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">auto</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Named <code>Group=colour,...</code> or positional colours for --infection_col</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--species</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">all rows</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Comma-separated values of --species_col to keep (e.g. Minipig)</td></tr>
-<tr><td style="padding: 10px; border-bottom: 1px solid #ddd;">--species_col</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">string</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Species</td><td style="padding: 10px; border-bottom: 1px solid #ddd;">Column used by --species</td></tr>
-<tr><td style="padding: 10px;">--volcano_meth_threshold</td><td style="padding: 10px;">float</td><td style="padding: 10px;">5</td><td style="padding: 10px;">Methylation difference threshold (%)</td></tr>
-</tbody>
-</table>
+| | Independent test set | Monte Carlo CV | Nested CV |
+|--|--|--|--|
+| **How** | 30% of samples held out from the start (`--test_ratio`) | Repeated random 60/40 splits (`--cv_repeats`) | K non-overlapping folds, with tuning inside each training fold (`--nested_cv`) |
+| **Tuning** | On the training set | Internal CV on each training split | A separate inner loop that never sees the outer test fold |
+| **Speed** | Fast | Fast | 5 to 10 times slower |
+| **Best for** | A quick, clean sanity check | Development and comparing models | Publication-grade performance estimates |
+| **Output** | `predictions/tables/` | `repeated_splits/tables/cv_summary_*.csv` | `repeated_splits/tables/nested_cv_summary_*.csv` |
 
+With `--nested_cv_repeats N` the whole nested procedure is repeated with fresh random seeds, giving K × N evaluations. Comparing Monte Carlo CV with nested CV reveals how much optimism comes from hyperparameter tuning (Varma & Simon, 2006).
 
-**Example — High-resolution SVG for publication:**
+### Training-set marker check (`--no_leakage`)
+
+In all three schemes above, the DMR list is chosen once across the whole cohort before cross-validation starts. That keeps runtime friendly, though a strict reviewer will rightly ask whether letting held-out samples participate in DMR discovery flattered the accuracy.
+
+Add `--no_leakage` to answer that question directly. MethylSense still runs the regular cross-validation, and also runs a second, leakage-free pass where `methylKit` calls DMRs inside each outer training fold using only that fold's training animals, ranks them with the exact same q-value and methylation-difference cutoffs, trains the classifier on those fold-specific markers, and scores only the animals left out.
 
 ```bash
-Rscript MethylSense_general_data_overview.R \
-  --analysis_dir ./results \
-  --sample_sheet ./metadata.xlsx \
-  --region_sizes "5000,10000,25000" \
-  --plot_format svg --plot_dpi 600 \
-  --plot_width 14 --plot_height 10 \
-  --group_colors 'Control=#1B5E20,Treated=#E65100,Disease=#B71C1C' \
-  --species_col Species \
-  --species Minipig
-```
-
----
-
-### Plot Output Specifications
-
-For publication-quality figures:
-
-| Script | Default format | Default DPI | Recommended for print |
-|--------|---------------|-------------|----------------------|
-| MethylSense_analysis.R | PNG | 300 | --plot_format svg --plot_dpi 600 |
-| MethylSense_reviewer.R | PNG | 300 | --figure_format 'png,svg' --figure_resolution 600 --generate_pdf |
-| MethylSense_general_data_overview.R | PNG | 300 | --plot_format svg --plot_dpi 600 |
-
-**Common journal requirements:**
-- Nature/Science: 300-600 DPI, prefer vector formats (SVG/PDF)
-- PLoS/BMC: 300 DPI minimum, TIFF or PNG acceptable
-- Elsevier: 300 DPI for halftones, 1000 DPI for line art
-
-All MethylSense scripts generate figures at **300 DPI** by default, suitable for most journal requirements.
-
----
-
-## Cross-Validation Methodology
-
-MethylSense implements two complementary cross-validation strategies for model evaluation. Both are controlled through command-line parameters and generate separate output files.
-
-### Standard Monte Carlo Cross-Validation (MCCV)
-
-Enabled with `--cv_repeats N` (where N > 0). This is the default and faster method.
-
-Each repeat draws a **new random 60/40 stratified split**. The model is trained on 60% of the data with internal k-fold CV for hyperparameter tuning, and evaluated on the held-out 40%. Metrics are averaged across all N repeats with 95% confidence intervals.
-
-```bash
-# Standard MCCV with 10 repeats
 Rscript MethylSense_analysis.R \
   --qs_file ./data.qs2 \
   --output_dir ./results \
-  --cv_repeats 10
+  --group_names Control,Infected \
+  --positive_class Infected \
+  --reference_class Control \
+  --cv_repeats 10 --nested_cv --nested_cv_repeats 5 \
+  --no_leakage
 ```
 
-**Output:** `cv_detailed_*.csv`, `cv_summary_*.csv`
+**How to read the result.** `report/ANALYSIS_REPORT.html` and `report/analysis_summary.csv` report both numbers side by side:
 
-### Nested Cross-Validation (Gold Standard)
+- **Gap** is all-animal accuracy minus training-set-marker accuracy. A gap near zero means marker selection did not inflate your score.
+- **Shared markers** is the share of each training fold's panel that also sits in the full-cohort panel. A value near 100% means the same DMRs keep winning no matter which animals are held out.
+- **Per-fold coordinates** are saved under `marker_selection_check/` so you can inspect exactly which markers every training fold picked.
 
-Enabled by adding `--nested_cv`. This is the gold standard for unbiased performance estimation suitable for publication (Varma & Simon, 2006).
-
-Nested CV uses two layers of cross-validation:
-- **Outer loop**: K stratified, non-overlapping folds (set by `--cv_repeats`). Each fold is held out as a test set exactly once.
-- **Inner loop**: Separate k-fold CV within the outer training set for hyperparameter tuning. The outer test fold is never seen during tuning.
-
-The entire k-fold procedure can be **repeated N times** with different random seeds (set by `--nested_cv_repeats`), producing K × N total evaluations for more robust estimates.
-
-```bash
-# Publication-quality nested CV: 10 folds × 5 repetitions = 50 evaluations
-Rscript MethylSense_analysis.R \
-  --qs_file ./data.qs2 \
-  --output_dir ./results \
-  --cv_repeats 10 \
-  --nested_cv \
-  --nested_cv_repeats 5
-```
-
-**Output:** `nested_cv_detailed_*.csv`, `nested_cv_summary_*.csv`, `nested_cv_hyperparameters_*.csv`, plus nested CV visualisation plots
-
-### Comparison
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Aspect</th>
-<th style="padding: 8px; text-align: left;">Standard MCCV</th>
-<th style="padding: 8px; text-align: left;">Nested CV</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Outer split</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Random 60/40 (overlapping across repeats)</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">K-fold, non-overlapping</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Hyperparameter tuning</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Internal CV on train split</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Separate inner CV loop on outer train only</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Test data isolation</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Good (not used for tuning)</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Complete (fully isolated from all tuning)</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Bias</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Potentially mildly optimistic</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Unbiased (gold standard)</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Speed</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Fast</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">5–10× slower</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">Use case</td><td style="padding: 8px;">Development and exploration</td><td style="padding: 8px;">Publication-quality results</td></tr>
-</tbody>
-</table>
-
-When `--nested_cv` is enabled, MethylSense runs **both** methods automatically and calculates the **optimism bias** (the difference between standard and nested CV accuracy). If the bias exceeds 5%, a warning is raised suggesting the nested CV results should be used for publication.
+The saved `model.rds` still uses the full-cohort marker list so your final diagnostic panel benefits from all available data. Because the check has to rerun the differential methylation test, it needs a fresh analysis run rather than a precomputed marker matrix. Each training split's differential test is cached and reused across all models and marker sizes. On a 27-pig cohort with 10 kb windows, each extra differential test took roughly one minute.
 
 ---
 
-## Clinical Applications
+## Clinical use
 
-This section provides comprehensive guidance for veterinarians, diagnosticians, and clinicians using MethylSense for disease diagnosis. The pipeline translates complex epigenetic data into actionable clinical information.
+MethylSense is a research tool. It has not been approved by the FDA, EMA or any other regulator for clinical diagnosis, and its predictions should always be interpreted alongside clinical findings and established diagnostics. A model trained on one species needs separate validation before being used on another.
 
-### Understanding cfDNA-Based Diagnosis
+<details>
+<summary><b>How cfDNA methylation diagnosis works</b></summary>
 
-Cell-free DNA (cfDNA) is released into the bloodstream when cells die, carrying the methylation patterns of their tissue of origin. During infection, pathogen-induced host cell damage releases cfDNA with characteristic methylation signatures that differ from healthy individuals. MethylSense detects these disease-associated methylation patterns to classify samples as infected or healthy.
+Cell-free DNA (cfDNA) enters the bloodstream when cells die, carrying the methylation signature of its tissue of origin. During infection, damaged host cells release cfDNA with characteristic methylation changes that differ from healthy individuals. MethylSense reads that host epigenetic response rather than hunting for pathogen DNA directly. This makes it a natural partner to PCR and culture, especially when pathogen load is low or tucked away in a deep lesion.
 
-The diagnostic approach is fundamentally different from pathogen detection methods (PCR, culture): rather than detecting the pathogen directly, MethylSense detects the host's epigenetic response to infection. This provides complementary diagnostic information and may detect infection earlier or in cases where pathogen load is below detection limits of conventional methods.
+Both serum and plasma work. Serum was used in the original study and often yields slightly more cfDNA. Plasma (EDTA, citrate or heparin) can have less genomic DNA background from lysed blood cells. Whichever you choose, stick to one sample type within a study.
 
-### Sample Types and Collection
+</details>
 
-MethylSense can analyse cfDNA from both serum and plasma. Both sample types contain host cfDNA suitable for methylation analysis:
+<details>
+<summary><b>Sample processing used in Drag et al. (2025)</b></summary>
 
-**Serum:** Blood allowed to clot before centrifugation. May contain slightly higher cfDNA concentrations due to cell lysis during clotting. Used in the original validation study (Drag et al., 2025).
+| Step | Specification |
+|------|---------------|
+| Sample | 200 µL serum or plasma |
+| Pre-extraction | Centrifuge 2 min at 400 × g to remove residual cells |
+| DNA extraction | Norgen Biotek cfDNA Micro Kit (cat. 55500) or another dedicated cfDNA kit |
+| Quality control | Bioanalyzer 2100, High Sensitivity DNA kit, confirming a cfDNA peak near 160 to 180 bp |
+| Storage | -80 °C (extracted cfDNA stays stable for months) |
+| Library | Native Barcoding Ligation Kit (SQK-NBD114.24), 11 µL cfDNA input. Multiply bead clean-up ratios by 2.5× to retain short cfDNA fragments (Martignano et al., 2023). |
+| Sequencer | PromethION P2 Solo or MinION (any ONT platform) |
+| Flow cell | R10.4.1 (version 14 chemistry) |
+| Basecalling | Guppy 6.5.7 or Dorado, high accuracy, model `dna_r10.4.1_e8.2_400bps_modbases_5mc_cg_hac.cfg` |
+| Methylation calls | modkit 0.1.2 or later, pileup with CpG combined |
+| Reference | *Gallus gallus* bGalGal1.mat.broiler.GRCg7b, or the matching genome for your species |
 
-**Plasma:** Blood collected in anticoagulant tubes (EDTA, citrate, or heparin) and centrifuged before clotting. May have lower background from lysed blood cells. Either sample type is suitable, but consistency within a study is recommended.
+Standard genomic DNA extraction kits wash away short cfDNA fragments, so always use a cfDNA kit.
 
-### Sample Processing Specifications
+</details>
 
-For avian aspergillosis diagnosis, the following specifications are based on Drag et al. (2025):
+<details>
+<summary><b>Reading a prediction</b></summary>
 
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Parameter</th>
-<th style="padding: 8px; text-align: left;">Specification</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Sample type</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Serum or plasma (cell-free DNA)</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Volume</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">200 µL minimum (serum or plasma)</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Pre-extraction</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Centrifugation 2 min at 400 × g to remove residual cells</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">DNA extraction</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Norgen Biotek cfDNA Micro Kit (cat. 55500) or equivalent cfDNA kit</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Quality control</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Bioanalyzer 2100, High Sensitivity DNA kit (confirm cfDNA fragment profile)</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Storage</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">-80°C (extracted cfDNA stable for months)</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Library preparation</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Native Barcoding Ligation Kit (SQK-NBD114.24), 11 µL cfDNA input</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Sequencer</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">PromethION P2 Solo or MinION (any ONT platform)</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Flow cell</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">R10.4.1 (version 14 chemistry)</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Basecalling</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Guppy v6.5.7 or Dorado, High Accuracy mode</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Methylation model</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">dna_r10.4.1_e8.2_400bps_modbases_5mc_cg_hac.cfg</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Methylation caller</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">ONT modkit v0.1.2 or later, pileup mode with cpg combine mods</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">Reference genome</td><td style="padding: 8px;">Gallus gallus (bGalGal1.mat.broiler.GRCg7b) or appropriate species</td></tr>
-</tbody>
-</table>
+Confidence is simply the highest predicted probability across all classes for a given sample.
 
+| Confidence | Probability | How to act on it |
+|------------|-------------|------------------|
+| High | above 80% | Strong methylation match for the predicted group |
+| Medium | 60 to 80% | Moderate signal. Confirm with another test (culture, PCR, endoscopy or imaging) before deciding treatment. |
+| Low | below 60% | Weak or ambiguous signal. Do not act on it. Check sample quality or consider resequencing. |
 
-Note: During library preparation, bead clean-up steps should be multiplied by 2.5× to improve recovery of short cfDNA fragments, as recommended by Martignano et al. (2023).
+Common reasons for low confidence include degraded cfDNA or low DNA input, genomic DNA contamination from lysed blood cells, low sequencing coverage, very early infection before the host responds, an atypical or immunocompromised patient, or a species mismatch with the training cohort.
 
-For complete methodology details, see Drag et al. (2025).
+</details>
 
-### Clinical Workflow
+<details>
+<summary><b>Pre-trained models</b></summary>
 
-The complete diagnostic workflow from sample collection to clinical decision:
+**Avian aspergillosis (chicken, n = 124).** Over 95% accuracy in nested cross-validation. Trained models, DMR coordinates and validation results are available on [Zenodo](https://zenodo.org/records/15194046) ([10.5281/zenodo.15194046](https://doi.org/10.5281/zenodo.15194046)).
 
-1. **Sample collection** — Collect 200 µL serum or plasma from patient. For serum, allow blood to clot at room temperature for 30-60 minutes before centrifugation. For plasma, collect in anticoagulant tube and centrifuge promptly.
+For other species and diseases, get in touch at markus.drag@sund.ku.dk.
 
-2. **Sample processing** — Centrifuge to separate serum/plasma from cells. Perform a second centrifugation at 400 × g for 2 minutes to remove residual cells that could contaminate cfDNA.
+</details>
 
-3. **DNA extraction** — Extract cell-free DNA using a kit designed for cfDNA recovery (low input, short fragments). Standard genomic DNA kits are not suitable as they lose short cfDNA fragments.
-
-4. **Quality control** — Verify cfDNA profile on Bioanalyzer. Successful extraction shows characteristic cfDNA peak at approximately 160-180 bp (mononucleosomal fragment).
-
-5. **Sequencing** — Prepare Oxford Nanopore library with methylation-aware protocol. Sequence on MinION, GridION, or PromethION with R10.4.1 flow cells.
-
-6. **Data processing** — Run basecalling with methylation model enabled. Process with NanoporeToBED-Pipeline to generate CpG BED files suitable for MethylSense.
-
-7. **Diagnosis** — Run MethylSense_predict.R with your trained model. The script outputs a diagnostic classification with confidence score for each sample.
-
-8. **Interpretation** — Review prediction report. High confidence predictions (>80%) can inform clinical decisions. Medium or low confidence results warrant additional confirmatory testing.
-
-### Interpreting Diagnostic Results
-
-The prediction output includes a probability score for each sample indicating how strongly the methylation profile matches each class. The confidence score represents the maximum predicted probability across all classes:
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Confidence Level</th>
-<th style="padding: 8px; text-align: left;">Probability Range</th>
-<th style="padding: 8px; text-align: left;">Clinical Interpretation</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">High</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">>80%</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Strong methylation signal consistent with predicted class. Prediction is reliable and can inform clinical decisions.</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">Medium</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">60-80%</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">Moderate methylation signal. Consider confirmatory testing (culture, PCR, endoscopy, imaging) before treatment decisions.</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">Low</td><td style="padding: 8px;"><60%</td><td style="padding: 8px;">Weak or ambiguous methylation signal. Do not use for clinical decisions. Investigate sample quality or consider resequencing.</td></tr>
-</tbody>
-</table>
-
-
-### Causes of Low Confidence Predictions
-
-Low confidence predictions warrant investigation before interpretation:
-
-- **Sample quality issues** — Degraded cfDNA, insufficient DNA input, or contamination with genomic DNA from lysed blood cells
-- **Technical factors** — Low sequencing coverage, library preparation failure, or basecalling errors
-- **Biological factors** — Early-stage infection before host response develops, atypical disease presentation, or immunocompromised patients with altered epigenetic responses
-- **Species mismatch** — Sample from a species different to the training data population
-
-### Pre-trained Models
-
-Pre-trained diagnostic models are available for download:
-
-**Avian Aspergillosis (Chicken, n=124)**
-- Accuracy: >95% with nested cross-validation
-- Download: [Zenodo Repository](https://zenodo.org/records/15194046)
-- DOI: [10.5281/zenodo.15194046](https://doi.org/10.5281/zenodo.15194046)
-- Includes: Trained models, DMR coordinates, and validation results
-
-**Additional species and disease models:** Contact for availability at markus.drag@sund.ku.dk
-
-### Regulatory Notice
-
-MethylSense is a research tool and has not been approved by FDA, EMA, or other regulatory bodies for clinical diagnostic use. Diagnostic decisions should be made in conjunction with other clinical findings and established diagnostic methods.
-
-Models trained on one species may not generalise to other species without proper validation. Cross-species application requires separate validation studies before clinical use.
-
----
 
 ## Troubleshooting
 
-### Common Issues
+| Problem | What to try |
+|---------|-------------|
+| A package is missing | Run `Rscript MethylSense_installer.R` again |
+| `xgboost` models fail | Install `MLmetrics` (the installer already includes it) |
+| Too few samples per group | Add `--allow_small_groups`, keeping in mind that groups under 10 samples can easily overfit. 20 or more per group is much happier. |
+| Out of memory | Use larger windows (`--window_file windows_10kb.bed`), fewer models, or leave out `--cpg_report` |
+| Training is taking forever | Try `--models fast`, a narrower `--marker_range`, fewer `--cv_repeats`, or save `--no_leakage` for your final run |
+| No model is saved | Every model landed below `--min_accuracy`. Lower the threshold, or inspect the group separation in the report. |
+| The reviewer cannot find your samples | Point `--sample_id_column` and `--treatment_column` at the exact column names in your sample sheet |
 
-Package not found
-```bash
-Rscript MethylSense_installer.R
-```
+**Typical runtimes** for 30 to 50 samples, two groups and 8 CPU cores:
 
-Not enough samples per group
-```bash
-Rscript MethylSense_analysis.R ... --allow_small_groups
-```
-Small groups (<10 samples) may produce unreliable or overfitted results. We recommend a minimum of 20 samples per group for robust classifier training.
+| Step | Runtime | Memory |
+|------|---------|--------|
+| load_data | 5 to 10 min | 2 to 4 GB |
+| analysis without CV | 20 to 30 min | 4 to 8 GB |
+| analysis with 10 CV repeats | 60 to 90 min | 4 to 8 GB |
+| analysis with nested CV | 2 to 3 hours | 4 to 8 GB |
+| reviewer | 5 to 10 min | 2 to 4 GB |
+| general_data_overview | 5 to 15 min | 2 to 6 GB |
+| predict | 1 to 2 min | 1 to 2 GB |
 
-Memory error
-```bash
-# Use larger windows (fewer features):
---window_file windows_10kb.bed
-
-# Use fewer models:
---models rf,svm
-```
-
-Training too slow
-```bash
---models fast
---cv_repeats 3
-```
-
-### Performance Benchmarks
-
-<table style="border-collapse: collapse; width: 100%;">
-<thead>
-<tr style="border-top: 2px solid #333; border-bottom: 1px solid #333;">
-<th style="padding: 8px; text-align: left;">Step</th>
-<th style="padding: 8px; text-align: left;">Runtime</th>
-<th style="padding: 8px; text-align: left;">Memory</th>
-</tr>
-</thead>
-<tbody>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">load_data</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">5-10 min</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">2-4 GB</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">general_overview</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">5-15 min</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">2-6 GB</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">train (no CV)</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">20-30 min</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">4-8 GB</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">train (10× CV)</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">60-90 min</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">4-8 GB</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">train (nested CV)</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">2-3 hours</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">4-8 GB</td></tr>
-<tr><td style="padding: 8px; border-bottom: 1px solid #ddd;">predict</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">1-2 min</td><td style="padding: 8px; border-bottom: 1px solid #ddd;">1-2 GB</td></tr>
-<tr style="border-bottom: 2px solid #333;"><td style="padding: 8px;">reviewer</td><td style="padding: 8px;">5-10 min</td><td style="padding: 8px;">2-4 GB</td></tr>
-</tbody>
-</table>
-
-
-Benchmarks for 30-50 samples, 2 groups, 8 CPU cores.
+When any script starts, it prints the MethylSense package version (matching the badge at the top) followed by its own script version, which can be lower when only other scripts changed.
 
 ---
 
@@ -1509,64 +976,38 @@ If you use MethylSense in your research, please cite:
 
 ## Acknowledgements
 
-MethylSense builds upon excellent work from the R and Bioconductor communities.
+MethylSense stands on the shoulders of the R and Bioconductor communities.
 
-### Core Dependencies
+- **methylKit** runs the differential methylation test. Akalin A, Kormaksson M, Li S, Garrett-Bakelman FE, Figueroa ME, Melnick A, Mason CE (2012). methylKit: a comprehensive R package for the analysis of genome-wide DNA methylation profiles. *Genome Biology*, 13, R87. https://doi.org/10.1186/gb-2012-13-10-r87
+- **caret** trains, tunes and cross-validates the models. Kuhn M (2008). Building Predictive Models in R Using the caret Package. *Journal of Statistical Software*, 28(5), 1-26. https://doi.org/10.18637/jss.v028.i05
+- **pROC** computes ROC curves and AUC. Robin X, Turck N, Hainard A, Tiberti N, Lisacek F, Sanchez JC, Müller M (2011). pROC: an open-source package for R and S+ to analyze and compare ROC curves. *BMC Bioinformatics*, 12, 77. https://doi.org/10.1186/1471-2105-12-77
 
-methylKit (Akalin et al., 2012) — The foundation for DMR detection and methylation analysis in MethylSense. This Bioconductor package provides comprehensive tools for genome-wide DNA methylation analysis from bisulfite sequencing data.
-
-> Akalin A, Kormaksson M, Li S, Garrett-Bakelman FE, Figueroa ME, Melnick A, Mason CE (2012). methylKit: a comprehensive R package for the analysis of genome-wide DNA methylation profiles. Genome Biology, 13, R87. https://doi.org/10.1186/gb-2012-13-10-r87
-
-caret (Kuhn, 2008) — The machine learning framework powering model training, cross-validation, and hyperparameter tuning in MethylSense.
-
-> Kuhn M (2008). Building Predictive Models in R Using the caret Package. Journal of Statistical Software, 28(5), 1-26. https://doi.org/10.18637/jss.v028.i05
-
-pROC (Robin et al., 2011) — ROC curve analysis and AUC calculations.
-
-> Robin X, Turck N, Hainard A, Tiberti N, Lisacek F, Sanchez JC, Müller M (2011). pROC: an open-source package for R and S+ to analyze and compare ROC curves. BMC Bioinformatics, 12, 77. https://doi.org/10.1186/1471-2105-12-77
-
-### Additional R Packages
-
-MethylSense also uses: GenomicRanges (Lawrence et al., 2013), ggplot2 (Wickham, 2016), randomForest (Liaw & Wiener, 2002), xgboost (Chen & Guestrin, 2016), glmnet (Friedman et al., 2010), e1071, ranger, pheatmap, and RColorBrewer.
-
-### References
+MethylSense also relies on GenomicRanges (Lawrence et al., 2013), ggplot2 (Wickham, 2016), patchwork, randomForest (Liaw & Wiener, 2002), xgboost (Chen & Guestrin, 2016), glmnet (Friedman et al., 2010), e1071, ranger, pheatmap and RColorBrewer.
 
 <details>
-<summary>Expand full reference list</summary>
+<summary>Further references</summary>
 
-DNA Methylation
-- Bird A (2002). DNA methylation patterns and epigenetic memory. Genes & Development, 16(1), 6-21.
-- Jones PA (2012). Functions of DNA methylation: islands, start sites, gene bodies and beyond. Nature Reviews Genetics, 13(7), 484-492.
+**DNA methylation**
+- Bird A (2002). DNA methylation patterns and epigenetic memory. *Genes & Development*, 16(1), 6-21.
+- Jones PA (2012). Functions of DNA methylation: islands, start sites, gene bodies and beyond. *Nature Reviews Genetics*, 13(7), 484-492.
 
-Nanopore Methylation
-- Simpson JT, Workman RE, Zuzarte PC, David M, Dursi LJ, Timp W (2017). Detecting DNA cytosine methylation using nanopore sequencing. Nature Methods, 14(4), 407-410.
+**Nanopore methylation**
+- Simpson JT, Workman RE, Zuzarte PC, David M, Dursi LJ, Timp W (2017). Detecting DNA cytosine methylation using nanopore sequencing. *Nature Methods*, 14(4), 407-410.
 
-Statistical Methods
-- Benjamini Y, Hochberg Y (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. Journal of the Royal Statistical Society: Series B, 57(1), 289-300.
-- Varma S, Simon R (2006). Bias in error estimation when using cross-validation for model selection. BMC Bioinformatics, 7, 91.
-
-Related Pipelines
-- [NanoporeToBED-Pipeline](https://github.com/markusdrag/NanoporeToBED-Pipeline)
-- [GenomeToWindows](https://github.com/markusdrag/GenomeToWindows)
+**Statistics**
+- Benjamini Y, Hochberg Y (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society: Series B*, 57(1), 289-300.
+- Varma S, Simon R (2006). Bias in error estimation when using cross-validation for model selection. *BMC Bioinformatics*, 7, 91.
 
 </details>
 
 ---
 
-## License and Authors
+## Licence and authors
 
-License: Academic Free License 3.0 (AFL-3.0). See [LICENSE](LICENSE).
+Licence: Academic Free License 3.0 (AFL-3.0). See [LICENSE](LICENSE).
 
-Lead Developer: Markus Hodal Drag
+Lead developer: Markus Hodal Drag
 
 Co-authors: Christina Hvilsom, Louise Ladefoged Poulsen, Henrik Elvang Jensen, Stamatios Alan Tahas, Christoph Leineweber, Carolyn Cray, Mads Frost Bertelsen, Anders Miki Bojesen
 
-Contact: markus.drag@sund.ku.dk | [GitHub Issues](https://github.com/markusdrag/MethylSense/issues)
-
----
-
-<div align="center">
-
-Developed for Oxford Nanopore methylation analysis
-
-</div>
+Contact: markus.drag@sund.ku.dk or [GitHub Issues](https://github.com/markusdrag/MethylSense/issues)

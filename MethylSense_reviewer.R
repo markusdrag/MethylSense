@@ -3,698 +3,13 @@
 # ============================================================================
 # Comprehensive Model Validation and Technical Quality Assessment
 # ============================================================================
-# VERSION: 6.0.2
-# DATE: 2026-10-01
+# VERSION: 6.0.10
+# DATE: 2026-12-03
 # GitHub: https://github.com/markusdrag/MethylSense
-# CHANGELOG:
-#   v6.0.2  - New methylation objects are written as .qs2. Existing .qs files
-#             still open when the legacy qs package is installed.
-#   v6.0.0  - RELEASE: Version reset to a clean 6.0.0 baseline (supersedes the
-#             inconsistent legacy 5.x tag history). Ships new sample-level MAPQ
-#             filtering in MethylSense_load_data.R (--mapq_column / --min_mapq).
-#             No behavioural change to the reviewer.
-#   v5.7.4  - BUGFIX: One-vs-rest metrics used hardcoded "Other" as negative-class
-#             label; if a user's treatment mapping included a group called "Other",
-#             the one-vs-rest binarisation would silently collapse or crash.
-#             Now uses collision-safe sentinel "__REST__" instead.
-#           - ROBUST: `calculate_binary_metrics` now uses name-based indexing
-#             (not positional [i,j]) so sensitivity/specificity are correct
-#             regardless of how R's `table()` orders factor levels.
-#           - ROBUST: `calculate_pr_curve` accepts a `neg_label` parameter
-#             instead of hardcoding "Other".
-#   v5.7.3  - BUGFIX: One-vs-rest binary confusion matrix now uses fixed factor levels
-#             so `table()` is always 2x2 (fixes subscript out of bounds when a class
-#             never appears in predicted or actual for that fold/run).
-#           - BUGFIX: Overall and stratified Cohen's kappa now use a full square
-#             confusion matrix (`factor(..., levels = classes)`) so expected-accuracy
-#             calculation never recycles mis-matched row/column margins (warning fix).
-#           - ROBUST: `calculate_binary_metrics` uses NA-safe ratios when a margin is zero.
-#   v5.7.1  - BUGFIX: Renamed --output_subdir to --output_dir for consistency
-#           - FIX: --output_dir now supports absolute paths (used as-is) and relative
-#                  paths (treated as subdirectory of model_dir)
-#           - FIX: Reproducibility command in markdown now correctly references opt$output_dir
-#           - UPDATED: Citation updated from bioRxiv preprint to official JCM publication
-#           - CITATION: Drag MH et al. (2025) J Clin Microbiol 0:e01054-25
-#           - DOI: https://doi.org/10.1128/jcm.01054-25
-#   v5.13.5 - BUGFIX: Time series figures (Figure 5, 6) now display correctly
-#          - FIX 1: Changed hardcoded fig_ext to .png in markdown references (lines 9589, 9597)
-#          - ISSUE: Files saved as .png but markdown referenced fig_ext (e.g., .jpeg) causing broken links
-#          - FIX 2: Replaced hardcoded "*Figure 5:" and "*Figure 6:" with add_figure_caption()
-#          - IMPACT: Time series trajectory and heatmap figures now render in reports
-#          - IMPACT: Figure numbering now sequential (was hardcoded, breaking numbering)
-#          - Based on v5.13.4
-#   v5.13.4 - FEATURE: Added confidence scores to Table 11 (Study-Stratified Performance)
-#          - FEATURE 1: Calculate mean ± SD confidence per study cohort and class
-#          - FEATURE 2: Add "Mean Confidence" column to Table 11 (conditionally displayed if data available)
-#          - FEATURE 3: Include overall confidence in Total row (e.g., "82.7 ± 11.2%")
-#          - FEATURE 4: Add confidence score definition to interpretation text
-#          - DEFINITION: "Confidence score = maximum predicted probability across all classes (0-100%)"
-#          - IMPLEMENTATION: Lines 2315-2365 (calculate_study_stratified_performance function)
-#          - IMPLEMENTATION: Lines 10038-10133 (table generation with conditional confidence column)
-#          - USER REQUEST: "Add confidence from Table 6 to Table 11, stratified by study"
-#          - IMPACT: Enables study-level confidence analysis, identifies cohorts with uncertain predictions
-#          - Based on v5.13.3
-#   v5.13.3 - ENHANCEMENT: Improved predictions table (user feedback)
-#          - FEATURE 1: Show ALL samples (not just top 20) in predictions table
-#          - FEATURE 2: Dynamic probability columns (not hardcoded to Aspergillus_Infected)
-#          - FEATURE 3: Display P(Class) for ALL classes (e.g., P(Control), P(Aspergillus_Infected), etc.)
-#          - FEATURE 4: Color-coded status icons (green ✓ for correct, red ✗ for incorrect) in bold
-#          - IMPLEMENTATION: Lines 9129-9184 (complete table rewrite with dynamic column generation)
-#          - USER REQUEST: "Show all samples, not just top 20! Make it work for any pathogen!"
-#          - Based on v5.13.2
-#   v5.13.2 - BUGFIX: Fixed figure handling in Final Model Predictions section
-#          - FIX: Replaced get_figure_paths() with copy_plot_to_figures() + direct paths (5 instances)
-#          - ISSUE: Function get_figure_paths() doesn't exist, caused runtime error
-#          - SOLUTION: Use copy_plot_to_figures() then reference "figures/name.ext" (lines 9157, 9192, 9201, 9234, 9243)
-#          - Based on v5.13.1
-#   v5.13.1 - BUGFIX: Corrected function name in Final Model Predictions section
-#          - FIX: Changed add_table_caption() → add_table_header() (2 instances)
-#          - ISSUE: Function add_table_caption() doesn't exist, caused runtime error
-#          - SOLUTION: Use correct helper function add_table_header() (lines 9123, 9165)
-#          - Based on v5.13.0
-#   v5.13.0 - FEATURE: Final Model Predictions Section (comprehensive test set analysis)
-#          - NEW SECTION: "Final Model Predictions" added between Performance Validation and PCR Primer
-#          - FEATURE 1: Sample-level predictions table with Lab_ID/Animal_ID metadata
-#          - FEATURE 2: Prediction probability distributions (barplot, violin, ridge plots)
-#          - FEATURE 3: Prediction confidence analysis with accuracy stratification
-#          - FEATURE 4: DMR methylation patterns visualization (5-DMR barplot)
-#          - FEATURE 5: Group methylation summary statistics and visualization
-#          - FEATURE 6: Random Forest model insights (feature importance, partial dependence) if applicable
-#          - NEW FUNCTIONS: load_final_model_predictions(), match_predictions_with_sample_sheet(), calculate_prediction_confidence_stats()
-#          - IMPLEMENTATION: Lines 2376-2520 (helper functions), 9092-9237 (report section)
-#          - USER REQUEST: "We need quite a bit more descriptive stats for all the prediction data we have"
-#          - IMPACT: Provides comprehensive test set characterization with 5-7 tables and 7-10 figures
-#          - RATIONALE: Addresses gap in test set reporting, enhances clinical interpretability
-#          - QUALITY: All data sources already exist in markers_5/ directory
-#          - Based on v5.12.1 (GOLD STANDARD)
-#   v5.12.1 - PATCH: Table 3 F1-Score summary statistics correction
-#          - FIX: Table 3 F1-Score mean/SD now calculated from correct source (class_fold_data)
-#          - ISSUE: F1 mean was 0.597 (should be 0.488), SD was 0.058 (should be 0.080)
-#          - SOLUTION: Calculate mean_f1/sd_f1 in summary block using correct data source (lines 8568-8581)
-#          - IMPACT: Corrects 18.2% relative error in F1 mean calculation
-#          - DETECTION: Statistics reviewer agent identified discrepancy after v5.12.0 release
-#          - Based on v5.12.0
-#   v5.12.0 - CRITICAL FIX: Table 12 medians + Table 3 class-specific metrics (COMPLETE)
-#          - FIX 1: Calculate medians at source in analyse_dmr_group_associations() function
-#          - ISSUE 1: v5.11.9 tried to recalculate medians during report generation but failed silently
-#          - ROOT CAUSE 1: Wrong approach - should calculate during analysis, not during report formatting
-#          - SOLUTION 1: Added median calculation in analyse_dmr_group_associations() using apply(1, median)
-#          - IMPACT 1: Medians now calculated alongside means (line 2396) and included in results
-#          - USER INSIGHT 1: "How do you calculate the means? Just do the same but with the median function"
-#          - FIX 2: Table 3 (standard CV) now shows class-specific sensitivity/specificity
-#          - ISSUE 2: v5.11.9 showed balanced metrics (sens = spec) for all folds
-#          - ROOT CAUSE 2: cv_detailed.csv doesn't contain per-class metrics
-#          - SOLUTION 2: Load cv_predictions_*.csv and calculate per-class metrics (mirrors Table 8 approach)
-#          - IMPACT 2: Table 3 now shows Aspergillus_Infected-specific metrics with proper annotation
-#          - USER INSIGHT 2: "You fixed the problem...in Table 8...Just look at the code at that time"
-#          - METHOD: Uses calculate_per_class_nested_cv_metrics() on CV predictions (lines 3995-4031)
-#          - BUG FIX: Detect cv_positive_class from CV predictions (was using undefined positive_class)
-#          - VALIDATION: Follows same successful pattern as Table 8 nested CV metrics
-#          - STATUS: Both fixes complete - "the two remaining hurdles before release"
-#          - Based on v5.11.9
-#   v5.11.9 - CRITICAL FIXES ATTEMPTED (both incomplete)
-#          - FIX 1 ATTEMPTED: Removed condition preventing median recalculation (RETURNED NA - fixed in v5.12.0)
-#          - FIX 2: Table 8 now uses per_class_metrics$fold_metrics ✓ (but Table 3 not fixed - fixed in v5.12.0)
-#          - Based on v5.11.8
-#   v5.11.8 - CRITICAL FIXES: STATISTICAL CALCULATION ERRORS (partial - 2 fixes incomplete)
-#          - FIX: PR-AUC now hidden when not available per-fold (was showing identical values) ✓
-#          - FIX ATTEMPTED: Table 12 mean/median bug - medians now calculated from raw data (RETURNED NA - fixed in v5.11.9)
-#          - FIX ATTEMPTED: Nested CV table shows class-specific sensitivity/specificity (still balanced - fixed in v5.11.9)
-#          - FIX: Kappa interpretation now uses Landis & Koch (1977) guidelines (0.37 = "fair" not "moderate") ✓
-#          - FIX: Table 11 markdown formatting - moved note before table header ✓
-#          - Based on v5.11.7
-#   v5.11.7 - FIX: ROBUST SAMPLE SHEET MATCHING FOR CSV EXPORT
-#          - FIX: CSV export now properly matches sample IDs from nested CV to sample sheet
-#          - IMPROVEMENT: Two-tier matching strategy (rownames first, then sample_id_column)
-#          - IMPROVEMENT: Character conversion for robust matching (handles numeric/string IDs)
-#          - IMPROVEMENT: Added logging to show how many samples matched successfully
-#          - FEATURE: Works generically for any dataset without hardcoding
-#          - IMPACT: Lab_ID and Animal_ID now correctly populated for ALL samples in CSV
-#          - USER REQUEST: "match the ID in the sample sheet" - now properly implemented
-#          - Based on v5.11.6
-#   v5.11.6 - FIX: CSV EXPORT COLUMN NAME BUG + IMPROVED ERROR HANDLING
-#          - FIX: Column name mismatch - "actual" not "actual_class" (was causing silent failure)
-#          - FIX: Added exists() check for sample_sheet_matched before accessing
-#          - IMPROVEMENT: Better error messages using conditionMessage() instead of e$message
-#          - IMPROVEMENT: Fallback mechanism to save basic CSV if enhanced version fails
-#          - IMPACT: CSV export will now succeed and include Lab_ID/Animal_ID when available
-#          - Based on v5.11.5
-#   v5.11.5 - FIX: SPRINTF WARNING + ENHANCED CSV EXPORT
-#          - FIX: Removed unused sprintf argument in Table 10 header (warning resolved)
-#          - ENHANCEMENT: CSV export now includes Lab_ID and Animal_ID columns (when available)
-#          - ENHANCEMENT: CSV column names match report exactly (Sample_ID, Lab_ID, Animal_ID, etc.)
-#          - ENHANCEMENT: CSV columns ordered to match report table layout
-#          - OUTPUT: sample_prediction_consistency.csv now publication-ready for paper
-#          - USER REQUEST: "exactly as in the report" with all metadata columns
-#          - Based on v5.11.4
-#   v5.11.4 - FEATURE: EXPORT SAMPLE PREDICTION CONSISTENCY TO CSV
-#          - NEW: Sample-level prediction consistency data now saved to CSV file
-#          - FILE: sample_prediction_consistency.csv in model_evaluation directory
-#          - CONTENT: Sample ID, actual class, correct folds, total folds, consistency rate
-#          - PURPOSE: Critical data for paper - shows which samples are consistently predicted
-#          - IMPACT: Enables identification of easy vs difficult samples for manuscript discussion
-#          - USER REQUEST: "super important, it's going to be used for the paper as it is fantastic info"
-#          - Based on v5.11.3
-#   v5.11.3 - COMPREHENSIVE QC + STATISTICS FIXES (ALL AGENT ISSUES RESOLVED)
-#          - FIX: Nested CV figure numbering - replaced hardcoded numbers with add_figure_caption()
-#          - FIX: Nested CV figure extensions - changed .jpeg to .png (files exist as PNG only)
-#          - FIX: Cohen's d interpretation - now classifies 0.35-0.5 as "small-to-medium" (not just "small")
-#          - FIX: LMM vs LM terminology - clarified Linear Models (LM) for QC testing vs LMM for temporal
-#          - IMPROVEMENT: Added bootstrap iteration count explanation (2000 for ROC-AUC, 1000 for CV, configurable for stability)
-#          - IMPACT: Resolves ALL critical errors from QC Agent (figure numbering, extensions)
-#          - IMPACT: Resolves ALL statistical warnings from Statistics Agent (effect sizes, model terminology)
-#          - QUALITY: Report now passes both QC and statistical rigor validation
-#          - Based on v5.11.2
-#   v5.11.2 - CRITICAL FIX: NESTED CV SECTIONS MISSING FROM REPORT
-#          - FIX: Changed "nested_cv_visualisations" to "nested_cv_visualizations" (British → American spelling)
-#          - IMPACT: All nested CV sections now appear in report (were hidden due to directory name mismatch)
-#          - SECTIONS NOW VISIBLE: Performance Distributions, Per-Fold Performance, ROC/PR Curves Across Folds
-#          - SECTIONS NOW VISIBLE: Optimism Bias Analysis, CV Method Comparison, Outer Fold Performance
-#          - ROOT CAUSE: Script checked for "visualisations" but directory was named "visualizations"
-#          - SEVERITY: High - 6 major validation sections were completely missing from reports
-#          - Based on v5.11.1
-#   v5.11.1 - FINAL TABLE ENHANCEMENTS (MEDIAN COLUMNS)
-#          - FIX: Table 11 now includes both Mean and Median columns for each group
-#          - FIX: Table 10 title clarified - based on median methylation from logistic regression
-#          - IMPROVEMENT: Dynamic table header construction for variable number of groups
-#          - NOTE: Median columns calculated as fallback when not in analysis data
-#          - USER REQUEST: "needs median also!" for DMR importance rankings
-#          - Based on v5.11.0
-#   v5.11.0 - STATISTICAL RIGOR ENHANCEMENTS (NORMALITY TESTING & WILCOXON FIXES)
-#          - CRITICAL: Added Shapiro-Wilk normality testing to Population Methylation Statistics
-#          - IMPACT: Report now tests distribution assumptions (W statistic, p-value for both groups)
-#          - INTERPRETATION: Automatically recommends parametric vs non-parametric based on normality
-#          - FIX: Wilcoxon test now reports MEDIAN differences (not means) - statistically correct!
-#          - IMPROVEMENT: "Overall DMR Comparison" now shows both mean AND median for each group
-#          - IMPACT: Interpretation text updated to reference median differences when using Wilcoxon
-#          - RATIONALE: Non-parametric tests should report medians; parametric tests report means
-#          - STATISTICS: Addresses all issues raised by Statistics Reviewer Agent
-#          - Based on v5.10.0
-#   v5.10.0 - TABLE OF CONTENTS ENHANCEMENT & SAMPLE CONSISTENCY IMPROVEMENTS
-#          - FEATURE: Completely redesigned Table of Contents with granular subsections
-#          - IMPACT: TOC now lists all 13 major sections with detailed subsections (50+ items total)
-#          - IMPROVEMENT: Table 4 (Inconsistent Predictions) now shows ALL samples with 0 correct folds
-#          - FIX: Table 4 sorting improved - samples with 0/N correct now sorted by total folds (descending)
-#          - IMPACT: 0/4 now appears before 0/2 (both 0% but different denominators for better context)
-#          - TABLE HEADER: Dynamic description shows "all X with 0 correct folds + top 10 others"
-#          - USER BENEFIT: Enhanced report navigation and complete visibility of problematic samples
-#          - Based on v5.9.2
-#   v5.9.2 - METHYLATION STATISTICS ROBUSTNESS IMPROVEMENTS
-#          - FIX: Added table header to "Population Methylation Statistics" (was missing!)
-#          - FIX: Added median and IQR statistics alongside mean ± SD for methylation data
-#          - IMPACT: Table now reports both parametric (mean ± SD) and non-parametric (median [IQR]) measures
-#          - RATIONALE: Methylation data may not follow normal distribution, requiring robust statistics
-#          - NEW TABLE FORMAT: "Mean ± SD" and "Median [IQR]" rows for Control vs Case comparison
-#          - INTERPRETATION: Updated to mention both mean and median differences explicitly
-#          - Based on v5.9.1
-#   v5.9.1 - COMPREHENSIVE TABLE NUMBERING FIXES
-#          - FIX: Fixed 3 hardcoded "Table 1.6.1" instances → now use add_table_header()
-#          - FIX: Fixed 1 hardcoded "Table 1.14" instance → now use add_table_header()
-#          - FIX: Fixed 1 hardcoded "Table 1.9.2" instance → now use add_table_header()
-#          - FIX: Added table headers to 11 unnumbered tables (ALL tables with markdown layout now numbered)
-#          - FIX: Fixed 3 tables where header was AFTER table instead of BEFORE (lines 8819, 8831, 8866)
-#          - IMPACT: ALL tables in report now have proper numbered headers for paper citations
-#          - IMPACT: Table numbering is fully sequential and dynamic
-#          - NEW TABLES NUMBERED:
-#              • Overall Performance Metrics
-#              • Per-Class Performance Metrics (One-vs-Rest)
-#              • Stratified Performance (Training vs Testing)
-#              • Platform-Stratified Performance
-#              • Complete QC Variable Statistics
-#              • Key Analysis Parameters
-#              • Genomic Feature Overlap Summary
-#              • Hub DMRs Ranked by Connectivity
-#              • WGCNA Module Sizes
-#              • WGCNA Module Assignments
-#              • Input Data File Paths
-#          - CRITICAL: User reported inability to reference tables in paper without numbers
-#          - Based on v5.9.0
-#   v5.9.0 - CRITICAL FIX: FIGURE NUMBERING SYSTEM COMPLETELY BROKEN
-#          - FIX: Removed 6 hardcoded figure numbers (13-16, 18-19) → now use add_figure_caption()
-#          - FIX: Added individual captions to ALL 26 PCA/UMAP covariate plots (were missing!)
-#          - FIX: Removed duplicate "Interpretation" headers (renamed to unique titles)
-#          - FIX: Removed numbered subsection "4.1" → now just "Overview"
-#          - IMPACT: Figure numbering now sequential 1-2-3-4-5... (NO MORE GAPS!)
-#          - IMPACT: All 35 figure embeds now have proper captions
-#          - IMPACT: Report is publication-ready with correct referencing
-#          - ROOT CAUSE: Hardcoded numbers + missing add_figure_caption() calls in loops
-#          - SEVERITY: Was CRITICAL - report completely unusable for papers before this fix
-#          - Based on v5.8.3
-#   v5.8.3 - CRITICAL FIX: MISSING CONFUSION MATRIX / ROC / PR CURVES IN REPORT
-#          - FIX: PNG now ALWAYS generated as baseline format (prevents broken reports)
-#          - FIX: Additional formats (JPEG, SVG) generated on top of PNG when requested
-#          - FIX: All format variants copied to figures/ directory
-#          - FIX: Markdown always references PNG (guaranteed to exist)
-#          - IMPACT: Confusion matrix, ROC curves, PR curves now ALWAYS appear in report
-#          - IMPACT: Users get PNG baseline + requested formats (e.g., --figure_format jpg,svg → PNG+JPG+SVG)
-#          - STRATEGY: "PNG first, then extras" approach ensures report never breaks
-#          - ROOT CAUSE: Plots generated in user's format only (no PNG), markdown checks for PNG, fails
-#          - Based on v5.8.2
-#   v5.8.2 - CRITICAL FIX: EXECUTIVE SUMMARY DMR COUNT CORRUPTION BUG
-#          - FIX: Variable name collision - n_markers was overwritten by DMR group analysis loop
-#          - FIX: Renamed local variable from n_markers to n_group_markers in line 9184
-#          - IMPACT: Executive summary now shows correct total DMR count instead of last group's count
-#          - IMPACT: Fixed "0 differentially methylated regions" appearing when DMRs exist
-#          - CRITICAL: This was corrupting global n_markers variable, causing wrong counts throughout report
-#          - Based on v5.8.1
-#   v5.8.1 - FIX: PCA/UMAP COVARIATE PLOTS NOW COPY ALL FORMATS TO FIGURES DIR
-#          - FIX: PCA_WITH_* plots now copy ALL formats (PNG, JPEG, SVG) not just primary
-#          - FIX: UMAP_WITH_* plots now copy ALL formats to figures directory
-#          - IMPACT: SVG files for covariate plots now available in figures/ directory
-#          - IMPACT: Users can extract high-quality vector graphics for all dimensionality reduction plots
-#          - Based on v5.8.0
-#   v5.8.0 - MAJOR FIX: DYNAMIC FIGURE/TABLE NUMBERING SYSTEM
-#          - FIX: Implemented dynamic counters for figure/table numbering (no more static numbers!)
-#          - FIX: Figures now numbered sequentially regardless of which sections are generated
-#          - FIX: Tables now numbered sequentially regardless of which sections are generated
-#          - FIX: Removed ALL remaining numbered subsections (#### headers now have no numbers)
-#          - FIX: Added add_figure_caption() helper function for automatic numbering
-#          - FIX: Added add_table_header() helper function for automatic numbering
-#          - IMPACT: No more gaps in numbering (no jumps from Table 3→6→10)
-#          - IMPACT: Numbering adapts to conditional sections (gene annotation, calibration, etc.)
-#          - IMPACT: Report now has clean sequential numbering even when sections are skipped
-#          - CRITICAL: Solves the root cause of all numbering issues
-#          - Based on v5.7.1
-#   v5.7.1 - CRITICAL FIX: ALL PLOTS NOW GENERATED IN ALL REQUESTED FORMATS
-#          - FIX: Converted ALL hardcoded png() calls to multi-format generation
-#          - FIX: sample_correlation_heatmap now generates in all formats
-#          - FIX: hierarchical_clustering_dendrogram now generates in all formats
-#          - FIX: dmr_correlation_network now generates in all formats
-#          - FIX: wgcna_dendrogram_modules now generates in all formats
-#          - FIX: wgcna_module_trait_heatmap now generates in all formats
-#          - FIX: methylation_heatmap_example now generates in all formats
-#          - IMPACT: SVG files now properly generated when requested with --figure_format jpg,svg
-#          - IMPACT: All plots respect user's figure format preference
-#          - Based on v5.7.0
-#   v5.7.0 - MAJOR CLEANUP: REMOVED ALL SECTION/SUBTITLE NUMBERING + SEQUENTIAL FIGURE/TABLE NUMBERING
-#          - FIX: Removed ALL section numbers from headers (kept only titles)
-#          - FIX: Removed ALL subsection numbers (### headers now have no numbers)
-#          - FIX: Sequential figure numbering (Figure 1-25) throughout entire report
-#          - FIX: Sequential table numbering (Table 1-13) throughout entire report
-#          - FIX: BLAS/LAPACK path in sessionInfo() now truncated to show only from 'micromamba' forward
-#          - FIX: TOC updated to bullet-point format (no section numbers)
-#          - IMPACT: Clean, simple numbering scheme - only figures and tables are numbered
-#          - IMPACT: Figures can now be properly referenced in papers (Figure 1, Figure 2, etc.)
-#          - IMPACT: Tables can now be properly referenced in papers (Table 1, Table 2, etc.)
-#          - IMPACT: No more confusing duplicate numbers or mixed numbering schemes
-#          - Based on v5.6.0
-#   v5.6.0 - MAJOR REFACTOR: FIXED ALL SECTION AND FIGURE NUMBERING
-#          - FIX: Renumbered all top-level sections (1.5→2, 1.6→3, 1.7→4, 1.8→5, 2-9→6-13)
-#          - FIX: Fixed section hierarchy - sections are now properly top-level (##) not sub-sections
-#          - FIX: All subsections renumbered to match parent section (e.g., 1.6.1→3.1, 1.7.2→4.2)
-#          - STRUCTURE: Clean sequential section numbering: 1-13
-#          - IMPACT: TOC structure now makes logical sense
-#          - IMPACT: No more duplicate section numbers or out-of-order sections
-#          - NEXT: Figure numbers still need sequential update (1, 2, 3...)
-#          - Based on v5.5.9
-#   v5.5.9 - CRITICAL FIX: PLOTS NOW GENERATED IN CORRECT FORMAT
-#          - FIX: confusion_matrix_3x3, roc_curves_multiclass, pr_curves_multiclass now generated in all formats
-#          - FIX: Added open_plot_device() helper function to open correct graphics device (PNG/JPEG/SVG)
-#          - FIX: Plots generated in user-specified formats from --figure_format parameter
-#          - FIX: Flexible column name detection for PCR (supports scaffold/Chr, start/Start, end/End)
-#          - IMPACT: ROC/PR/confusion plots now display correctly with jpg,svg format
-#          - IMPACT: No more missing plots - all generated formats match markdown references
-#          - Based on v5.5.8
-#   v5.5.8 - CRITICAL FIX: MISSING PLOTS + PCR COORDINATES + FIGURE NUMBERING
-#          - FIX: confusion_matrix_plot, roc_curves_multiclass, pr_curves_multiclass now use helper function
-#          - FIX: Plots now copied with correct file extension (respects --figure_format)
-#          - FIX: Figure numbering simplified in main performance section (Figure 1, 2, 3)
-#          - FIX: PCR now finds coordinates in model_dir/dmr_details_with_coordinates.csv
-#          - FIX: No more duplicate "Figure 1.3" or out-of-order "Figure 1.2"
-#          - IMPACT: Confusion matrix, ROC curves, PR curves now display correctly
-#          - IMPACT: PCR primer preparation works without gene annotation if coordinates exist
-#          - IMPACT: Clean, sequential figure numbering in Section 1
-#          - Based on v5.5.7
-#   v5.5.7 - CRITICAL FIX: FOLD DETECTION BUG + REALISTIC CONCLUSIONS
-#          - FIX: Fold detection now checks for both "fold" and "fold_num" column names
-#          - FIX: Properly detects 10-fold nested CV data (was incorrectly treating as 1 fold)
-#          - FIX: Bootstrap CIs now calculated correctly across all folds
-#          - ENHANCEMENT: Conclusions now adaptive based on marker panel size
-#          - ENHANCEMENT: Small panels (≤10 DMRs) get honest, critical assessment
-#          - ENHANCEMENT: Larger panels get more confident (but still realistic) conclusions
-#          - IMPACT: Nested CV tables now show proper confidence intervals
-#          - IMPACT: 5-DMR models no longer claim "clinical translation ready"
-#          - Based on v5.5.6
-#   v5.5.6 - FIX: NESTED CV TABLE NOW HANDLES SINGLE-FOLD CASE PROPERLY
-#          - FIX: When only 1 outer fold detected, table shows values without CI columns
-#          - FIX: Clear warning message when <3 folds available for robust CIs
-#          - ENHANCEMENT: Multi-fold case shows proper bootstrap CIs with fold count
-#          - IMPACT: No more confusing "CI: 0.650-0.650" when there's only 1 fold
-#          - IMPACT: Users now clearly informed when more outer folds needed
-#          - Based on v5.5.5
-#   v5.5.5 - CRITICAL FIX: ALL PLOTS NOW DISPLAY WITH CORRECT FORMAT
-#          - FIX: Created copy_plot_to_figures() helper function for format-aware copying
-#          - FIX: PCA/UMAP main plots now copied with correct extension (respects --figure_format)
-#          - FIX: PCA/UMAP covariate plots use dynamic pattern matching for file extensions
-#          - FIX: LMM associations plot now uses helper function with correct extension
-#          - ENHANCEMENT: Automatic PNG fallback if requested format unavailable
-#          - IMPACT: PCA/UMAP/LMM/Bootstrap sections now display plots correctly
-#          - IMPACT: All dimensionality reduction visualizations working properly
-#          - Based on v5.5.4
-#   v5.5.4 - CRITICAL FIXES: EMPTY SECTIONS + HARDCODED TEXT REMOVED
-#          - FIX: Bootstrap plot now copied with correct file extension (respects --figure_format)
-#          - FIX: PCR section TOC entry now only appears when section body is generated
-#          - FIX: Feature Importance (Section 4.4) now populated with marker stability rankings
-#          - FIX: Removed all hardcoded conclusion text (30x stronger, 93 DMRs, 100% specificity)
-#          - ENHANCEMENT: Conclusions now dynamically generated from actual analysis results
-#          - ENHANCEMENT: Feature importance shows top 20 DMRs ranked by stability × effect size
-#          - IMPACT: All report sections now show actual data, not placeholder text
-#          - IMPACT: Bootstrap/stability plots now display correctly in all figure formats
-#          - Based on v5.5.3
-#   v5.5.3 - FIX: TABLE OF CONTENTS SECTION NUMBERING CORRECTED
-#          - FIX: PCR Primer Preparation section renumbered from 1.12 to 1.9
-#          - FIX: Section header corrected from "### 1.12.5" to "## 1.9" with proper anchor
-#          - FIX: TOC now shows correct sequential numbering (1.5, 1.6, 1.7, 1.8, 1.9)
-#          - CLARIFICATION: PCR section correctly doesn't appear when gene annotation disabled
-#          - IMPACT: TOC now has proper sequential ordering without gaps
-#          - IMPACT: PCR section anchor now matches TOC link (#pcr-primer-preparation)
-#          - Based on v5.5.2
-#   v5.5.2 - CRITICAL FIX: FIGURE FORMAT NOW RESPECTED IN MARKDOWN REPORTS
-#          - FIX: All 17 hardcoded .png references replaced with dynamic fig_ext variable
-#          - FIX: Stratified analysis now uses predictions.csv from main model dir (not nested CV)
-#          - NEW: get_primary_figure_extension() function to determine correct file extension
-#          - ENHANCEMENT: Stratified analysis prefers predictions.csv, falls back to nested CV
-#          - IMPACT: --figure_format jpg,svg now correctly references .jpeg files in markdown
-#          - IMPACT: Study stratification uses final model predictions (more accurate)
-#          - Fixes: confusion matrix (2), ROC/PR curves (2), gene biotype (1), time series (2),
-#                   nested CV (6), bootstrap/PCA/UMAP/LMM (4) image references
-#          - Based on v5.5.1
-#   v5.5.1 - CRITICAL FIX: SECTION 1.6.9 NOW APPEARS IN REPORT
-#          - FIX: Moved Section 1.6.9 outside nested_cv_detailed conditional block
-#          - FIX: Section 1.6.9 was being skipped because it was incorrectly nested
-#          - NEW: Script version now logged at start of each run
-#          - IMPACT: Section 1.6.9 study-stratified table NOW APPEARS in report
-#          - IMPACT: User can now see script version in log immediately
-#          - Based on v5.5.0
-#   v5.5.0 - NEW FEATURE: SAVE STUDY-STRATIFIED RESULTS TO CSV
-#          - NEW: Study stratification results now saved to study_stratified_performance.csv
-#          - SHOWS: Study, Class, n, Correct, Accuracy_pct for each study-class combination
-#          - IMPACT: Results persist and can be analyzed independently of report
-#          - IMPACT: User can verify exact study stratification data used in Section 1.6.9
-#          - Based on v5.4.9
-#   v5.4.9 - CRITICAL: ADDED REPORT GENERATION VARIABLES STATUS CHECK
-#          - NEW: "REPORT GENERATION VARIABLES STATUS" section after all variables are set
-#          - SHOWS: nested_cv_done status, study_performance existence and availability
-#          - SHOWS: Number of studies and explicit message if Section 1.6.9 should appear
-#          - IMPACT: User can now see EXACTLY what variables are available for report generation
-#          - IMPACT: Will immediately identify if nested_cv_done is FALSE (causing missing sections)
-#          - Based on v5.4.8
-#   v5.4.8 - ENHANCED: HIGHLY VISIBLE STUDY STRATIFICATION DEBUGGING
-#          - ENHANCEMENT: Added bold section header "STUDY-STRATIFIED PERFORMANCE ANALYSIS"
-#          - ENHANCEMENT: Clear SUCCESS/FAILED messages with >>> markers for easy log scanning
-#          - ENHANCEMENT: Step-by-step progress output (STEP 1-5) during calculation
-#          - ENHANCEMENT: Explicit message showing if Section 1.6.9 will appear in report
-#          - DEBUG: Shows sample sheet path, columns, STUDY column detection, merge stats
-#          - DEBUG: Shows retention rate after filtering, final calculation results
-#          - IMPACT: Log output now extremely easy to scan for study stratification status
-#          - IMPACT: User can immediately see why Section 1.6.9 is missing (if it is)
-#          - Based on v5.4.7
-#   v5.4.7 - FIX: TABLE OF CONTENTS + ENHANCED STRATIFIED ANALYSIS DEBUGGING
-#          - FIX: Table of Contents now uses consistent formatting (removed trailing periods)
-#          - FIX: All TOC entries now properly formatted as [Section Title] without trailing dots
-#          - ENHANCEMENT: Added comprehensive debugging output to calculate_study_stratified_performance()
-#          - ENHANCEMENT: Now shows sample sheet columns, STUDY column detection, merge statistics
-#          - ENHANCEMENT: Better error messages when sample sheet not found or STUDY column missing
-#          - DEBUG: Added diagnostic output for sample sheet path, merge process, NA filtering
-#          - IMPACT: Cleaner, more consistent Table of Contents appearance
-#          - IMPACT: Easier to diagnose why study stratification might fail
-#          - Based on v5.4.6
-#   v5.4.6 - FIX: SECTION 1.6.9 VISIBILITY + SECTION 7.4.1 PATH BLINDING
-#          - FIX: Section 1.6.9 (Study-Stratified Performance) now included in Table of Contents
-#          - FIX: Added HTML anchor {#study-stratified-performance} to Section 1.6.9 for TOC linking
-#          - FIX: Path blinding now working in Section 7.4.1 Model Training Parameters
-#          - FIX: Console messages in Section 7.4.1 now respect --blind_paths flag
-#          - FIX: Parameter file content paths sanitized when --blind_paths enabled
-#          - ENHANCEMENT: calculate_study_stratified_performance() more robust STUDY column detection
-#          - ENHANCEMENT: Now searches for column variants (STUDY, STUDY...3, Study, COHORT, etc.)
-#          - IMPACT: Section 1.6.9 now visible and clickable in Table of Contents
-#          - IMPACT: No more long paths visible in Section 7.4.1 when using --blind_paths
-#          - Based on v5.4.5
-#   v5.4.5 - FIX: WILCOXON PLACEMENT + PATH BLINDING
-#          - FIX: Removed Wilcoxon test from Section 1.7.2 Variable Importance Ranking
-#          - NEW: Section 1.7.5 - Overall DMR Methylation Comparison (Wilcoxon/Kruskal-Wallis)
-#          - FIX: Path blinding now works in Section 1.7.4 (dmr_group_associations.csv)
-#          - ENHANCEMENT: Section 1.7.5 tests overall methylation differences between groups
-#          - ENHANCEMENT: Wilcoxon (2 groups) or Kruskal-Wallis (>2 groups) with clear interpretation
-#          - NOTE: Section 1.6.9 study-stratified table exists (appears when study_performance available)
-#          - IMPACT: Clearer DMR importance ranking without redundant Wilcoxon columns
-#          - IMPACT: Simple group methylation comparison separate from per-DMR ANOVA
-#          - Based on v5.4.4
-#   v5.4.4 - FIX: SINGLE-FOLD NESTED CV + HPC-FRIENDLY HTML OUTPUT
-#          - FIX: calculate_ci() now handles single-fold cases (returns point estimate instead of NA)
-#          - FIX: Section 1.6.1 now shows proper metrics even with only 1 nested CV fold
-#          - ENHANCEMENT: Added warning message in report when only 1 fold available
-#          - ENHANCEMENT: Interpretation text adjusted for single-fold vs multi-fold scenarios
-#          - ENHANCEMENT: Report summary now clearly shows generated files (HTML/MD/PDF)
-#          - ENHANCEMENT: Added helpful tips for HTML viewing and PDF generation
-#          - ENHANCEMENT: Better HPC user guidance (generate PDF locally after downloading HTML)
-#          - DEFAULT: PDF generation is opt-in (--generate_pdf flag), HTML is primary format
-#          - IMPACT: No more NA% values in Section 1.6.1 performance summary
-#          - IMPACT: HPC users get clean HTML reports without PDF errors
-#          - Based on v5.4.3
-#   v5.4.3 - CRITICAL: REMOVED LATEX FALLBACK + METHYLSENSE BRANDING
-#          - BREAKING: Completely removed LaTeX fallback - pagedown ONLY for PDF generation
-#          - NEW: MethylSense branding and GitHub link in report header
-#          - NEW: Primary citation (Drag et al. 2025 J Clin Microbiol) in References section
-#          - NEW: Author attribution (Markus Hodal Drag) throughout all scripts
-#          - FIX: Version numbers synchronized across ALL scripts (5.4.3)
-#          - FIX: Enhanced Unicode sanitization with comprehensive Greek letter support (β, η, θ, etc.)
-#          - ENHANCEMENT: Better error messages when pagedown/Chrome unavailable
-#          - IMPACT: No more Unicode errors - if pagedown fails, PDF is simply skipped
-#          - IMPACT: Users now know analyses are generated by MethylSense
-#          - Based on v5.4.2
-#   v5.4.2 - ENHANCEMENT: WILCOXON TEST FOR GROUP METHYLATION COMPARISON
-#          - NEW: Wilcoxon rank-sum test (Mann-Whitney U) added to DMR-Group Association Analysis
-#          - NEW: Section 1.7.2 table now includes Wilcoxon p-value, FDR-adjusted p-value, and significance markers
-#          - NEW: Median difference column shows direction and magnitude of methylation difference between groups
-#          - ENHANCEMENT: Report interpretation section explains Wilcoxon test results
-#          - ENHANCEMENT: Added pagedown to MethylSense_installer_v1.R prerequisite packages
-#          - IMPACT: Provides statistical evidence for methylation differences in binary comparisons
-#          - Based on v5.4.1
-#   v5.4.1 - CRITICAL FIXES: NA VALUES, PATH BLINDING, PDF GENERATION
-#          - FIX: Section 1.6.1 showing NA values - added else block to initialize per_class_metrics
-#          - FIX: --blind_paths not working in reproducibility command section
-#          - FIX: PDF generation logic improved with better error messages for pagedown
-#          - ENHANCEMENT: pagedown verbose mode enabled for debugging
-#          - ENHANCEMENT: Better diagnostic messages for Chrome/Chromium detection
-#          - Based on v5.4.0
-#   v5.4.0 - MAJOR ENHANCEMENT: PER-CLASS METRICS & STUDY-STRATIFIED PERFORMANCE
-#          - NEW: calculate_per_class_nested_cv_metrics() for class-specific sensitivity/specificity/F1
-#          - NEW: calculate_study_stratified_performance() for cohort-level breakdown
-#          - NEW: Section 1.6.1 now shows per-class metrics (not averaged)
-#          - NEW: F1 Score added to nested CV performance table with 95% CI
-#          - NEW: Auto-detection of positive class (Aspergillus_Infected, etc.)
-#          - ENHANCEMENT: Section 1.6.9 now shows detailed study-by-group classification table
-#          - FIX: load_cv_predictions() now searches for nested_cv_predictions_*.csv first
-#          - FIX: Variable naming consistency (nested_cv_predictions vs cv_predictions)
-#          - IMPACT: Sensitivity/Specificity now clearly show which class they refer to
-#          - Based on v5.3.11
-#   v5.3.11 - ENHANCEMENT: CLINICAL-STYLE PDF REPORTS (NO LATEX!)
-#          - NEW: Custom CSS theme for professional clinical/diagnostic report styling
-#          - NEW: get_clinical_report_css() function for modern report aesthetics
-#          - ENHANCEMENT: HTML reports now include clinical CSS automatically
-#          - ENHANCEMENT: PDF generation via pagedown uses clinical styling (blue headers, gradient tables, clean fonts)
-#          - ENHANCEMENT: Better error messages for pagedown/Chrome requirements
-#          - STYLE: Sans-serif fonts (not LaTeX Computer Modern), blue color scheme, modern tables
-#          - FALLBACK: Still supports LaTeX PDF if pagedown unavailable
-#          - Based on v5.3.10
-#   v5.3.10 - FIX: FIGURE FORMAT COMMA-SEPARATED VALUES
-#          - FIX: --figure_format now correctly handles comma-separated formats (e.g., "jpg,svg")
-#          - FIX: Normalizes "jpg" to "jpeg" automatically
-#          - ENHANCEMENT: save_plot_multiple_formats() now iterates over multiple formats
-#          - Updated help text to document comma-separated format support
-#          - Based on v5.3.9
-#   v5.3.9 - CRITICAL FIX: LOGISTIC REGRESSION GROUP ASSIGNMENT
-#          - FIX: Replaced alphabetical group sorting with intelligent keyword-based detection
-#          - NEW: --control_group parameter to explicitly specify reference group
-#          - NEW: Auto-detection of control groups using keywords (control, healthy, negative, uninfected, wildtype, wt, normal, baseline)
-#          - NEW: Auto-detection of case groups using keywords (infected, infection, disease, case, positive, treatment, tumor, cancer, patient)
-#          - FIX: Report now explicitly shows which group is control (0) and which is case (1)
-#          - FIX: Report clarifies that model predicts probability of the CASE group (not control)
-#          - FIX: Added clear console output showing group assignment during analysis
-#          - IMPACT: Previous versions (v5.3.8 and earlier) had REVERSED group assignment for "Aspergillus_Infected" vs "Control"
-#          - Based on v5.3.8
-#   v5.3.8 - LOGISTIC REGRESSION ANALYSIS FOR INFECTION PROBABILITY (DEPRECATED - HAD BUG)
-#          - NEW: Logistic regression analysis to calculate infection probability vs median methylation
-#          - NEW: Section 1.6.10 in report showing probability thresholds vs median methylation percentages
-#          - NEW: Output files: infection_probability_vs_methylation.csv and logistic_regression_model_summary.txt
-#          - FIX: Corrected data source from non-existent meth_matrix_full to existing meth_matrix
-#          - BUG: Alphabetical sorting caused reversed group assignment (e.g., "Aspergillus_Infected" < "Control")
-#          - Based on v5.3.7
-#   v5.3.7 - STUDY-STRATIFIED NESTED CV PERFORMANCE
-#          - NEW: Section 1.6.9 showing nested CV performance stratified by study cohort
-#          - Shows per-study classification accuracy for control and infected samples
-#          - Based on v5.3.6
-#   v5.4.0 - PDF GENERATION AND PRIVACY PROTECTION
-#          - NEW: --generate_pdf flag to automatically generate PDF reports
-#          - NEW: --blind_paths flag to sanitize directory paths for privacy
-#          - NEW: PDF generation from markdown using rmarkdown (optional)
-#          - NEW: Helper function sanitize_path() for path privacy protection
-#          - ENHANCEMENT: Model directory, QS file, and sample sheet paths now support sanitization
-#          - Applied to markdown, HTML, and PDF reports
-#          - Based on v5.2.0
-#   v5.2.0 - FEATURE ANNOTATION ENHANCEMENT
-#          - NEW: Genomic feature annotation capability using genomation package
-#          - NEW: --enable_feature_annotation flag to enable feature annotation
-#          - NEW: --gtf_file parameter for gene feature annotation (required)
-#          - NEW: --regulatory_gff parameter for regulatory features (optional)
-#          - NEW: --emar_gff parameter for EMAR features (optional)
-#          - NEW: --open_chromatin_bed parameter for open chromatin regions (optional)
-#          - NEW: --chromatin_flank_bp parameter to set flank size for chromatin regions
-#          - NEW: STEP 6.10.6 - Genomic Feature Annotation
-#          - NEW: Annotates DMRs with overlap percentages for multiple feature types
-#          - NEW: Combined bar plot showing feature overlap for all annotation types
-#          - NEW: CSV output for each annotation type (genes, regulatory, EMAR, chromatin)
-#          - NEW: feature_annotation/ output directory with figures/ subdirectory
-#          - ENHANCEMENT: Uses gene_annotation_results for DMR coordinates
-#          - ENHANCEMENT: Supports multiple annotation sources simultaneously
-#          - Based on v5.1.0
-#   v24.0.0 - COMPREHENSIVE FIX AND ENHANCEMENT RELEASE
-#          - REMOVED: Section 5.3 DMR Methylation Patterns by Biological Group (redundant with existing analyses)
-#          - FIX: PCA/UMAP variance filtering now uses 1e-10 threshold instead of exact zero (fixes "not performed" errors)
-#          - FIX: Added debug logging to PCA/UMAP showing number of variable markers available
-#          - ENHANCEMENT: Network visualisation now shows all DMR ID labels on nodes
-#          - ENHANCEMENT: Hub nodes in network shown in bold with larger text
-#          - ENHANCEMENT: Network legend updated to clarify hub node designation
-#          - FIX: Heatmap group annotations now replace NA values with "Unknown" instead of showing blank
-#          - ENHANCEMENT: Gene annotation window changed from 10 kb to 10 Mb (10,000,000 bp) default
-#          - ENHANCEMENT: Gene annotation table now shows ALL DMRs instead of top 20 only
-#          - ENHANCEMENT: Gene annotation table header updated to indicate 10 Mb window size
-#          - ENHANCEMENT: Gene annotation now searches all Ensembl features (genes, exons, transcripts, UTRs)
-#          - ENHANCEMENT: Table 1.7.2 (Variable Importance) now shows ALL DMRs instead of top 20
-#          - ENHANCEMENT: Table 1.9.2 (Hub DMRs) now shows ALL hub DMRs instead of top 10
-#          - ENHANCEMENT: Table 1.14.2 (Temporal Changes) now shows ALL significant DMRs instead of top 10
-#          - ENHANCEMENT: Table 4.4 (Feature Importance) now shows ALL DMRs instead of top 20
-#          - FIX: All text converted to UK English spelling (analyse, visualise, optimise, colour, etc.)
-#          - ENHANCEMENT: 164 instances of "analyze" → "analyse", 22 instances of "visualize" → "visualise", 12 instances of "optimize" → "optimise"
-#          - Based on v23.2.0
-#   v23.2.0 - PCR PRIMER PREPARATION FEATURE RELEASE (FEATURE #3)
-#          - NEW: PCR primer preparation functionality (FEATURE #3)
-#          - NEW: --prepare_pcr flag for enabling PCR primer preparation
-#          - NEW: --pcr_flank_size flag to set flanking region size
-#          - NEW: --pcr_product_size flag to set target PCR product size range
-#          - NEW: prepare_bisulfite_primers() helper function with accurate bisulfite conversion
-#          - NEW: Species-specific BSgenome integration (Sus scrofa, Homo sapiens, Mus musculus)
-#          - NEW: Bisulfite conversion logic preserving CpG cytosines
-#          - NEW: Primer3Plus and BLAST URL generation for primer design
-#          - NEW: STEP 6.12 - PCR Primer Preparation
-#          - NEW: Report Section 1.13 - PCR Validation Primer Design
-#          - ENHANCEMENT: pcr_primers/ output directory with CSV and FASTA files
-#          - Based on v23.1.0 (FEATURE #2)
-#   v23.1.0 - TIME SERIES ANALYSIS FEATURE RELEASE (FEATURE #2)
-#          - NEW: Time series analysis functionality (FEATURE #2)
-#          - NEW: --time_analysis flag for specifying timepoint column
-#          - NEW: --time_categorical flag to force categorical time treatment
-#          - NEW: analyse_time_series() helper function with auto-detection
-#          - NEW: Support for continuous time (LMM/Linear Regression) and categorical time (ANOVA/RM-ANOVA)
-#          - NEW: Auto-detection of repeated measures vs independent groups design
-#          - NEW: Trajectory clustering (increasing/decreasing/stable/U-shaped)
-#          - NEW: STEP 6.11 - Time Series Analysis
-#          - NEW: Report Section 1.14 - Temporal Dynamics of DMR Methylation
-#          - NEW: Time series visualisations (trajectories, heatmap, clusters)
-#          - ENHANCEMENT: dmr_time_series_statistics.csv and dmr_time_trajectories.csv outputs
-#          - Based on v23.0.0 (FEATURE #1)
-#   v23.0.0 - GENE ANNOTATION FEATURE RELEASE (FEATURE #1)
-#          - NEW: Gene annotation functionality using biomaRt (FEATURE #1)
-#          - NEW: --species flag for species-specific gene annotation
-#          - NEW: --enable_gene_annotation flag to enable gene annotation
-#          - NEW: --gene_window flag to set genomic window for nearest gene search
-#          - NEW: query_biomart_genes() helper function for Ensembl queries
-#          - NEW: STEP 6.10 - Gene Annotation Analysis
-#          - NEW: Report Section 1.12 - Genomic Context and Gene Annotation
-#          - ENHANCEMENT: dmr_gene_annotation.csv output with overlapping and nearest genes
-#          - Based on v22.0.0
-#   v22.0.0 - COMPREHENSIVE FIX RELEASE
-#          - FIX: All hardcoded DMR counts now dynamic (93 markers → nrow(meth_matrix))
-#          - FIX: Section 1.7.2 adds p-values and FDR correction to DMR-group associations
-#          - FIX: Section 1.8 heatmap/dendrogram group annotations corrected
-#          - FIX: Section 1.8.3 clarifies cluster purity metric interpretation
-#          - FIX: Section 1.9 adaptive network threshold (0.7→0.6→0.5)
-#          - FIX: Section 1.11 dynamic hyperparameter file matching (no hardcoded filenames)
-#          - FIX: Sections 5.1/5.2 PCA/UMAP always generated when data available
-#          - FIX: Section 5.3 analyses ALL DMRs with FDR correction (not just top 10)
-#          - FIX: Sections 6.1/6.2 empty state messages when no technical covariates
-#          - ENHANCEMENT: Test selection explanation in Section 5.3 (t-test/ANOVA/Kruskal-Wallis)
-#          - Based on v21.0.0
-#   v21.0.0 - NEW: Sample correlation matrix and hierarchical clustering (Section 1.8)
-#          - NEW: DMR correlation network analysis (Section 1.9)
-#          - NEW: WGCNA co-expression modules with --enable_wgcna flag (Section 1.10)
-#          - NEW: Always show methylation vs biological groups in Section 5
-#          - FIX: Added sensitivity/specificity CIs to Section 1.6.1
-#          - FIX: Changed default output directory to "model_evaluation"
-#          - FIX: Report filename changed to MODEL_EVALUATION_REPORT.md
-#   v20.0.0 - NEW: DMR-group association analysis with variable importance
-#          - NEW: Complete CSV output of DMR-group statistics
-#          - FIX: Nested CV sensitivity/specificity column names
-#          - FIX: Variable importance now calculated from group associations
-#   v19.0.0 - FIX: Multiclass bootstrap differential methylation (was returning 0s)
-#          - FIX: Complete REVIEWER_RESPONSE.md generation
-#          - FIX: Correct output directory structure (reviewer_analysis/)
-#   v18.0.0 - NEW: --group_colors flag for customizable PCA/UMAP color schemes
-#          - NEW: Nested CV fold-by-fold performance table (Section 1.6.8)
-#          - Users can now specify custom colors for biological groups
-#          - Added detailed outer fold performance breakdown for nested CV
-#   v17.0.0 - CRITICAL FIXES: Fixed nested CV plot filenames, JSON hyperparameters,
-#          - table formatting, empty Section 1.5.1, dual PCA/UMAP legends,
-#          - added missing optimism bias and CV comparison plots
-#   v16.0.0 - Fixed bootstrap logging and added section end markers
-#   v15.0.0 - MAJOR UPDATE: Bulletproof comprehensive validation report
-#          - NEW: Fold-by-fold performance variability analysis (Section 1.9)
-#          - NEW: Sample-level prediction consistency analysis (Section 1.10)
-#          - NEW: Hyperparameter sensitivity analysis (Section 1.11)
-#          - NEW: Probability calibration analysis (Section 1.12)
-#          - NEW: Enhanced methylation pattern analysis (Section 3.2)
-#          - NEW: Marker statistical significance analysis (Section 3.3)
-#          - NEW: Feature importance rankings (Section 4.4)
-#          - ENHANCED: Every PCA/UMAP plot now has detailed interpretation
-#          - ENHANCED: Section 3.1 expanded with additional QC metrics
-#          - ENHANCED: Quantitative batch effect assessment (Section 6.2)
-#          - ENHANCED: Reproducibility statement in methods
-#          - ENHANCED: Quantitative conclusions summary
-#          - FIX: Use confusion matrix from model directory
-#          - All sections now solid and thorough
-#          - Based on v14.1.0
-#   v13.0.0 - MAJOR UPDATE: Complete model validation report for supplementary materials
-#          - NEW STEP 1.5: Model characterisation (hyperparameters, variable importance)
-#          - NEW STEP 2.5: Nested cross-validation analysis with 95% CIs
-#          - NEW: Optimism bias analysis (train vs test performance)
-#          - NEW: Binary/multiclass auto-detection
-#          - ENHANCED: Use existing high-quality plots from model directory
-#          - ENHANCED: Complete markdown report (25-30 pages, 36-46 figures)
-#          - All analyses in UK English, zero emojis, publication quality
-#          - Based on v12.0.0
-#   v12.0.0 - MAJOR ENHANCEMENT: Comprehensive model performance validation
-#          - NEW STEP 3.5: Multiclass performance analysis (ROC, PR curves, confusion matrix)
-#          - Loads predictions.csv and calculates one-vs-rest metrics for each class
-#          - Generates ROC-AUC and PR-AUC with 95% confidence intervals
-#          - Calculates sensitivity, specificity, PPV, NPV, F1, MCC per class
-#          - Stratified performance analysis (TRAIN vs TEST, platform-specific)
-#          - Enhanced markdown generation with UK English throughout
-#          - Removed all emojis for professional academic tone
-#          - Added NEW Section 1: Model Performance Validation (before existing sections)
-#          - All existing sections renumbered accordingly
-#          - Comprehensive plot inclusion (all QC, stability, PCA, UMAP plots)
-#          - Professional figure captions and table legends
-#          - All "analyse" → "analyse", "colour" → "colour", etc.
-#   v11.0.0 - Previous version with integrated markdown generation
-#   v9.0.0 - MAJOR UPDATE: Merged markdown generation directly into main script
-#          - NO LONGER requires separate MethylSense_Markdown script
-#          - Markdown generation uses data already in memory (no file re-reading)
-#          - Eliminates file path issues and improves reliability
-#          - All v8 features retained and enhanced
-#   v8.0.0 - ENHANCEMENT: Improved covariate association visualisations
-#          - Bar plots now show ALL markers (not just significant ones)
-#          - Stacked bars show proportions: non-significant, raw p-significant, adjusted p-significant
-#          - Prevents empty bars when no associations found
-#   v7.0.0 - MAJOR ENHANCEMENT: Added --significance_threshold flag
-#   v6.7.0 - ENHANCEMENT: Added --multiple_testing flag for flexible correction
-#   v6.6.0 - CRITICAL: Validates extracted methylation data
-#   v6.5.0 - Smart sample ID matching
-#   v6.3.2 - Fixed PCA/UMAP
 # ============================================================================
 
-SCRIPT_VERSION <- "6.0.2"
-SCRIPT_DATE <- "2026-10-01"
+SCRIPT_VERSION <- "6.0.10"
+SCRIPT_DATE <- "2026-12-03"
 
 # ================================================================================
 # METHYLSENSE GLOBAL THEME CONFIGURATION
@@ -709,6 +24,15 @@ script_dir_theme <- if (length(file_arg_theme)) {
   getwd()
 }
 source(file.path(script_dir_theme, "MethylSense_theme.R"))
+ver_candidates <- c(
+  file.path(script_dir_theme, "MethylSense_version.R"),
+  file.path(script_dir_theme, "..", "MethylSense_version.R")
+)
+ver_hit <- ver_candidates[file.exists(ver_candidates)]
+if (length(ver_hit) == 0L) {
+  stop("Cannot find MethylSense_version.R next to this script or in the parent directory.")
+}
+source(normalizePath(ver_hit[1]))
 
 # ============================================================================
 # COMPREHENSIVE LOGGING SYSTEM
@@ -725,6 +49,7 @@ init_log <- function(output_dir, log_level = 2) {
   LOG_FILE <<- file.path(output_dir, paste0("analysis_log_", timestamp, ".txt"))
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
   write(paste0(strrep("=", 80)), LOG_FILE)
+  write(paste0("MethylSense ", METHYLSENSE_VERSION), LOG_FILE, append = TRUE)
   write(paste0("MethylSense Reviewer Analysis v", SCRIPT_VERSION), LOG_FILE, append = TRUE)
   write(paste0("Log started: ", Sys.time()), LOG_FILE, append = TRUE)
   write(strrep("=", 80), LOG_FILE, append = TRUE)
@@ -954,8 +279,9 @@ cat("\n")
 cat("################################################################################\n")
 cat("#                   METHYLSENSE MODEL EVALUATION                               #\n")
 cat("################################################################################\n")
-cat(sprintf("#  VERSION: %-66s #\n", SCRIPT_VERSION))
-cat(sprintf("#  DATE:    %-66s #\n", SCRIPT_DATE))
+cat(sprintf("#  METHYLSENSE: %-62s #\n", METHYLSENSE_VERSION))
+cat(sprintf("#  REVIEWER:    %-62s #\n", SCRIPT_VERSION))
+cat(sprintf("#  DATE:        %-62s #\n", SCRIPT_DATE))
 cat("################################################################################\n\n")
 
 # ============================================================================
@@ -1039,7 +365,7 @@ opts <- list(
   ),
   make_option(c("--output_subdir"),
     type = "character", default = NULL,
-    help = "Deprecated: Use --output_dir instead"
+    help = "Same as --output_dir. Older commands that pass this name still run."
   ),
   make_option(c("-p", "--n_cores"),
     type = "integer", default = 4,
@@ -1155,14 +481,24 @@ opts <- list(
   ),
   make_option(c("--control_group"),
     type = "character", default = NULL,
-    help = "Explicitly specify which group is the control/reference for logistic regression. If not provided, will auto-detect based on keywords (control, healthy, negative, uninfected, wildtype, wt) [default: NULL]"
+    help = "The control group for logistic regression. If omitted, the reference group is read from negative_class in the marker file. The run does not guess from the group name"
+  ),
+  make_option(c("--plot_style"),
+    type = "character", default = "nature",
+    help = "Figure layout: nature (default), clean, prism, bmj, or minimal"
+  ),
+  make_option(c("--plot_engine"),
+    type = "character", default = "auto",
+    help = "Figure drawing: auto (Python when matplotlib is available, otherwise R), python, or r [default: auto]"
   )
 )
 
 parser <- OptionParser(option_list = opts)
 opt <- parse_args(parser)
+set_methylsense_plot_style(opt$plot_style)
+methylsense_configure_plots(script_dir_theme, opt$plot_engine)
 
-# Handle deprecated --output_subdir flag for backwards compatibility
+# Older commands pass --output_subdir. It sets the output directory.
 if (!is.null(opt$output_subdir)) {
   opt$output_dir <- opt$output_subdir
 }
@@ -1264,7 +600,6 @@ suppressPackageStartupMessages({
   library(readxl)
   library(dplyr)
   library(ggplot2)
-  library(hrbrthemes)
   library(ggrepel)
   library(pheatmap)
   library(RColorBrewer)
@@ -1445,18 +780,101 @@ copy_plot_to_figures <- function(source_dir, plot_basename, dest_dir, fig_ext) {
   # This ensures both jpg AND svg are copied when user requests "jpg,svg"
   formats_to_check <- c(fig_ext, "png", "jpeg", "jpg", "svg")
   copied_any <- FALSE
+  same_path <- function(a, b) {
+    na <- tryCatch(normalizePath(a, winslash = "/", mustWork = TRUE), error = function(e) NA_character_)
+    nb <- tryCatch(normalizePath(b, winslash = "/", mustWork = TRUE), error = function(e) NA_character_)
+    !is.na(na) && !is.na(nb) && identical(na, nb)
+  }
 
   for (fmt in unique(formats_to_check)) {
-    source_file <- file.path(source_dir, sprintf("%s.%s", plot_basename, fmt))
-    dest_file <- file.path(dest_dir, sprintf("%s.%s", plot_basename, fmt))
-
-    if (file.exists(source_file)) {
-      file.copy(source_file, dest_file, overwrite = TRUE)
+    plot_name <- sprintf("%s.%s", plot_basename, fmt)
+    hits <- list.files(
+      source_dir,
+      pattern = paste0("^", plot_name, "$"),
+      recursive = TRUE,
+      full.names = TRUE
+    )
+    if (length(hits) == 0) next
+    dest <- file.path(dest_dir, plot_name)
+    sources <- hits[!vapply(hits, same_path, logical(1), dest)]
+    if (length(sources) > 0) {
+      if (isTRUE(file.copy(sources[[1]], dest, overwrite = TRUE))) copied_any <- TRUE
+    } else {
       copied_any <- TRUE
     }
   }
 
   return(copied_any)
+}
+
+# A markers_N folder keeps the model at the top. Tables are in results/ and
+# figures are in plots/. Older runs used marker_results/, test_results/,
+# cv_results/, regions/, held_out/, markers/, and test_set/.
+model_cv_dir <- function(model_dir) {
+  candidates <- c(
+    file.path(model_dir, "repeated_splits", "tables"),
+    file.path(model_dir, "results", "repeated_cross_validation"),
+    file.path(model_dir, "results", "cross_validation"),
+    file.path(model_dir, "cv_results"),
+    file.path(model_dir, "cross_validation")
+  )
+  hit <- candidates[dir.exists(candidates)]
+  if (length(hit) > 0L) hit[[1]] else candidates[[1]]
+}
+
+find_model_file <- function(model_dir, filename) {
+  candidates <- c(
+    file.path(model_dir, filename),
+    file.path(model_dir, "predictions", "tables", filename),
+    file.path(model_dir, "predictions", "plots", filename),
+    file.path(model_dir, "windows_in_this_model", "tables", filename),
+    file.path(model_dir, "windows_in_this_model", "plots", filename),
+    file.path(model_dir, "repeated_splits", "tables", filename),
+    file.path(model_dir, "repeated_splits", "plots", filename),
+    file.path(model_dir, "random_forest", "plots", filename),
+    file.path(model_dir, "results", "predictions_for_animals_kept_out_of_training", filename),
+    file.path(model_dir, "results", "animals_kept_out_of_training", filename),
+    file.path(model_dir, "results", "marker_window_coordinates", filename),
+    file.path(model_dir, "results", "repeated_cross_validation", filename),
+    file.path(model_dir, "plots", "predictions_for_animals_kept_out_of_training", filename),
+    file.path(model_dir, "plots", "animals_kept_out_of_training", filename),
+    file.path(model_dir, "plots", "marker_window_methylation", filename),
+    file.path(model_dir, "plots", "random_forest", filename),
+    file.path(model_dir, "plots", "repeated_cross_validation", filename),
+    file.path(model_dir, "results", "test", filename),
+    file.path(model_dir, "results", "markers", filename),
+    file.path(model_dir, "results", "cross_validation", filename),
+    file.path(model_dir, "plots", "test", filename),
+    file.path(model_dir, "plots", "markers", filename),
+    file.path(model_dir, "plots", "forest", filename),
+    file.path(model_dir, "plots", "cross_validation", filename),
+    file.path(model_dir, "test_results", filename),
+    file.path(model_dir, "marker_results", filename),
+    file.path(model_dir, "forest_plots", filename),
+    file.path(model_dir, "cv_results", "plots", filename),
+    file.path(model_dir, "held_out", filename),
+    file.path(model_dir, "regions", filename),
+    file.path(model_dir, "forest", filename),
+    file.path(model_dir, "test_set", filename),
+    file.path(model_dir, "markers", filename),
+    file.path(model_dir, "cross_validation", "plots", filename)
+  )
+  existing <- candidates[file.exists(candidates)]
+  if (length(existing) > 0) existing[[1]] else candidates[[1]]
+}
+
+nested_cv_plot_dir <- function(model_dir) {
+  candidates <- c(
+    file.path(model_dir, "repeated_splits", "plots", "nested"),
+    file.path(model_dir, "plots", "repeated_cross_validation", "nested"),
+    file.path(model_dir, "plots", "cross_validation", "nested"),
+    file.path(model_dir, "cv_results", "plots", "nested"),
+    file.path(model_dir, "cross_validation", "plots", "nested"),
+    file.path(model_dir, "nested_cv_visualisations"),
+    file.path(model_dir, "nested_cv_visualizations")
+  )
+  existing <- candidates[dir.exists(candidates)]
+  if (length(existing) > 0) existing[[1]] else candidates[[1]]
 }
 
 # ============================================================================
@@ -1611,9 +1029,10 @@ strong {
 # neg_label: label used for the negative (rest) class; avoids hardcoding "Other"
 calculate_pr_curve <- function(actual, probabilities, positive_class, neg_label = "__REST__") {
   thresholds <- sort(unique(probabilities), decreasing = TRUE)
-  pr_data <- data.frame()
+  pr_rows <- vector("list", length(thresholds))
 
-  for (thresh in thresholds) {
+  for (idx in seq_along(thresholds)) {
+    thresh <- thresholds[idx]
     predicted <- ifelse(probabilities >= thresh, positive_class, neg_label)
     tp <- sum(predicted == positive_class & actual == positive_class)
     fp <- sum(predicted == positive_class & actual != positive_class)
@@ -1622,7 +1041,17 @@ calculate_pr_curve <- function(actual, probabilities, positive_class, neg_label 
     precision <- ifelse(tp + fp > 0, tp / (tp + fp), 1)
     recall <- ifelse(tp + fn > 0, tp / (tp + fn), 0)
 
-    pr_data <- rbind(pr_data, data.frame(threshold = thresh, precision = precision, recall = recall))
+    pr_rows[[idx]] <- data.frame(threshold = thresh, precision = precision, recall = recall)
+  }
+
+  pr_data <- do.call(rbind, pr_rows)
+  # Anchor the curve at recall = 0 with the precision of the strictest threshold so
+  # PR-AUC never drops the [0, first_recall] rectangle (critical on small/tied sets).
+  if (nrow(pr_data) > 0 && pr_data$recall[1] > 0) {
+    pr_data <- rbind(
+      data.frame(threshold = Inf, precision = pr_data$precision[1], recall = 0),
+      pr_data
+    )
   }
 
   return(pr_data)
@@ -1630,7 +1059,19 @@ calculate_pr_curve <- function(actual, probabilities, positive_class, neg_label 
 
 # Calculate PR-AUC using trapezoidal rule
 calculate_pr_auc <- function(pr_curve) {
-  pr_sorted <- pr_curve[order(pr_curve$recall), ]
+  if (is.null(pr_curve) || nrow(pr_curve) == 0) {
+    return(NA_real_)
+  }
+  pr_sorted <- pr_curve[order(pr_curve$recall, -pr_curve$threshold), , drop = FALSE]
+  if (pr_sorted$recall[1] > 0) {
+    pr_sorted <- rbind(
+      data.frame(threshold = Inf, precision = pr_sorted$precision[1], recall = 0),
+      pr_sorted
+    )
+  }
+  if (nrow(pr_sorted) < 2) {
+    return(0)
+  }
   auc <- 0
   for (i in 2:nrow(pr_sorted)) {
     width <- pr_sorted$recall[i] - pr_sorted$recall[i - 1]
@@ -2143,7 +1584,7 @@ parse_model_summary <- function(model_dir) {
 
 # Load nested CV summary
 load_nested_cv_summary <- function(model_dir) {
-  cv_dir <- file.path(model_dir, "cross_validation")
+  cv_dir <- model_cv_dir(model_dir)
   if (!dir.exists(cv_dir)) {
     return(list(available = FALSE))
   }
@@ -2158,7 +1599,7 @@ load_nested_cv_summary <- function(model_dir) {
 
   # ISSUE 4 FIX: Check if PR-AUC columns exist, if not try to load from metrics.csv
   if (!"mean_pr_auc" %in% colnames(summary_data)) {
-    metrics_file <- file.path(model_dir, "metrics.csv")
+    metrics_file <- find_model_file(model_dir, "metrics.csv")
     if (file.exists(metrics_file)) {
       metrics <- read.csv(metrics_file, stringsAsFactors = FALSE)
       pr_auc_row <- metrics[metrics$metric == "PR_AUC", ]
@@ -2206,7 +1647,7 @@ load_nested_cv_summary <- function(model_dir) {
 
 # Load nested CV detailed fold-by-fold data
 load_nested_cv_detailed <- function(model_dir) {
-  cv_dir <- file.path(model_dir, "cross_validation")
+  cv_dir <- model_cv_dir(model_dir)
   if (!dir.exists(cv_dir)) {
     return(list(available = FALSE))
   }
@@ -2256,7 +1697,7 @@ copy_model_plots <- function(model_dir, figures_dir) {
   copied_files <- list()
 
   for (pattern in plots_to_copy) {
-    files <- list.files(model_dir, pattern = pattern, full.names = TRUE, recursive = FALSE)
+    files <- list.files(model_dir, pattern = pattern, full.names = TRUE, recursive = TRUE)
     if (length(files) > 0) {
       for (f in files) {
         dest_file <- file.path(figures_dir, basename(f))
@@ -2267,7 +1708,7 @@ copy_model_plots <- function(model_dir, figures_dir) {
   }
 
   # Copy nested CV visualizations
-  nested_cv_dir <- file.path(model_dir, "nested_cv_visualizations")
+  nested_cv_dir <- nested_cv_plot_dir(model_dir)
   if (dir.exists(nested_cv_dir)) {
     nested_plots <- list.files(nested_cv_dir, pattern = "\\.png$", full.names = TRUE)
     for (f in nested_plots) {
@@ -2286,7 +1727,7 @@ copy_model_plots <- function(model_dir, figures_dir) {
 
 # Load fold-by-fold CV detailed results
 load_cv_detailed <- function(model_dir) {
-  cv_dir <- file.path(model_dir, "cross_validation")
+  cv_dir <- model_cv_dir(model_dir)
   # ===== FIX #1: DYNAMIC FILE PATTERN MATCHING (NO HARDCODED DMR COUNTS) =====
   detailed_files <- list.files(cv_dir, pattern = "^cv_detailed_.*\\.csv$", full.names = TRUE)
 
@@ -2319,7 +1760,7 @@ load_cv_detailed <- function(model_dir) {
 
 # Load per-sample CV predictions
 load_cv_predictions <- function(model_dir) {
-  cv_dir <- file.path(model_dir, "cross_validation")
+  cv_dir <- model_cv_dir(model_dir)
   # Try nested_cv_predictions first, then fall back to cv_predictions
   pred_files <- list.files(cv_dir, pattern = "^nested_cv_predictions_.*\\.csv$", full.names = TRUE)
 
@@ -2508,7 +1949,14 @@ calculate_study_stratified_performance <- function(predictions_data, sample_shee
 
   tryCatch(
     {
-      sample_sheet <- read_excel(sample_sheet_path)
+      sample_sheet <- if (grepl("\\.(csv|tsv|txt)$", sample_sheet_path, ignore.case = TRUE)) {
+        read.csv(sample_sheet_path,
+          sep = if (grepl("\\.tsv$", sample_sheet_path, ignore.case = TRUE)) "\t" else ",",
+          stringsAsFactors = FALSE, check.names = FALSE
+        )
+      } else {
+        read_excel(sample_sheet_path)
+      }
       cat(sprintf("STEP 1: Sample sheet loaded (%d rows, %d columns)\n", nrow(sample_sheet), ncol(sample_sheet)))
       cat(sprintf("        Columns: %s\n\n", paste(colnames(sample_sheet), collapse = ", ")))
 
@@ -2713,7 +2161,7 @@ analyse_calibration <- function(predictions, n_bins = 5) {
 
 # Load final model predictions from test set
 load_final_model_predictions <- function(model_dir) {
-  pred_file <- file.path(model_dir, "predictions.csv")
+  pred_file <- find_model_file(model_dir, "predictions.csv")
 
   if (!file.exists(pred_file)) {
     return(list(available = FALSE, reason = "predictions.csv not found"))
@@ -3114,7 +2562,7 @@ cat("          [OK] Loaded model\n")
 
 # Load DMR details
 cat("          Loading DMR details...\n")
-dmr_file <- file.path(opt$model_dir, "dmr_details_with_coordinates.csv")
+dmr_file <- find_model_file(opt$model_dir, "dmr_details_with_coordinates.csv")
 if (!file.exists(dmr_file)) stop("[ERROR] dmr_details_with_coordinates.csv not found: ", dmr_file)
 
 dmr_details <- read.csv(dmr_file, stringsAsFactors = FALSE)
@@ -3168,6 +2616,9 @@ if (!"DMR_ID" %in% colnames(dmr_details)) {
 
 n_markers <- nrow(dmr_details)
 selected_markers <- dmr_details$DMR_ID
+marker_size_label <- methylsense_size_label(
+  if ("width_bp" %in% names(dmr_details)) dmr_details$width_bp else region_info
+)
 
 cat("          [OK] Created", n_markers, "DMR IDs\n")
 
@@ -3178,12 +2629,12 @@ cat("          Loading methylation data CSV...\n")
 
 # Find the methylation_heatmap file
 heatmap_pattern <- paste0("methylation_heatmap_.*", n_markers, "markers_DATA\\.csv$")
-heatmap_files <- list.files(opt$model_dir, pattern = heatmap_pattern, full.names = TRUE)
+heatmap_files <- list.files(opt$model_dir, pattern = heatmap_pattern, full.names = TRUE, recursive = TRUE)
 
 if (length(heatmap_files) == 0) {
   # Try more flexible pattern
   heatmap_pattern_flex <- "methylation_heatmap_.*markers_DATA\\.csv$"
-  heatmap_files <- list.files(opt$model_dir, pattern = heatmap_pattern_flex, full.names = TRUE)
+  heatmap_files <- list.files(opt$model_dir, pattern = heatmap_pattern_flex, full.names = TRUE, recursive = TRUE)
 }
 
 if (length(heatmap_files) == 0) {
@@ -4133,7 +3584,7 @@ if (nested_cv_summary$available) {
   ))
 
   # Copy nested CV visualisations to output
-  nested_cv_viz_dir <- file.path(opt$model_dir, "nested_cv_visualizations")
+  nested_cv_viz_dir <- nested_cv_plot_dir(opt$model_dir)
   if (dir.exists(nested_cv_viz_dir)) {
     cat("          [OK] Found nested CV visualisations\n")
     cat("          Copying plots for markdown report...\n")
@@ -4156,7 +3607,7 @@ dir.create(performance_dir, showWarnings = FALSE, recursive = TRUE)
 # Initialize performance analysis flag
 performance_analysis_done <- FALSE
 # Try to load predictions.csv
-predictions_file <- file.path(opt$model_dir, "predictions.csv")
+predictions_file <- find_model_file(opt$model_dir, "predictions.csv")
 
 if (!file.exists(predictions_file)) {
   cat("          [WARNING] predictions.csv not found in model directory\n")
@@ -4277,43 +3728,40 @@ if (!file.exists(predictions_file)) {
           row.names = FALSE
         )
 
-        # Plot confusion matrix heatmap
-        suppressPackageStartupMessages(library(pheatmap))
-
-        # Generate in all requested formats
-        # ALWAYS include PNG as baseline/fallback to prevent broken reports
-        formats_to_generate <- tolower(trimws(unlist(strsplit(opt$figure_format, ","))))
-        if ("all" %in% formats_to_generate) {
-          formats_to_generate <- c("png", "jpeg", "svg")
+        # Test set, Monte Carlo CV and nested CV side by side
+        conf_group_order <- if (!is.null(group_colors) && all(classes %in% names(group_colors))) {
+          names(group_colors)[names(group_colors) %in% classes]
+        } else {
+          classes
         }
-        # Normalize jpg to jpeg
-        formats_to_generate <- gsub("jpg", "jpeg", formats_to_generate)
-        # Ensure PNG is always included (baseline format for report compatibility)
-        if (!"png" %in% formats_to_generate) {
-          formats_to_generate <- c("png", formats_to_generate)
+        read_reviewer_cv_pred <- function(pattern) {
+          f <- list.files(model_cv_dir(opt$model_dir), pattern = pattern, full.names = TRUE)
+          if (length(f) > 0) read.csv(f[1], stringsAsFactors = FALSE) else NULL
         }
-
-        for (fmt in unique(formats_to_generate)) {
-          plot_file <- file.path(performance_dir, sprintf("confusion_matrix_3x3.%s", fmt))
-          open_plot_device(plot_file, width = 10, height = 8, res = 300)
-
-          # Normalise by row (actual class)
-          conf_matrix_norm <- conf_matrix_overall / rowSums(conf_matrix_overall)
-
-          # Create heatmap
-          pheatmap(conf_matrix_norm,
-            display_numbers = conf_matrix_overall,
-            number_format = "%.0f",
-            cluster_rows = FALSE,
-            cluster_cols = FALSE,
-            colour = colorRampPalette(c("white", "lightblue", "darkblue"))(100),
-            main = "Confusion Matrix (Multiclass)\nNumbers show counts, colours show row-normalised proportions",
-            fontsize = 12,
-            fontsize_number = 14,
-            angle_col = 45
+        p_conf_panels <- methylsense_confusion_panels(
+          list(
+            "Independent test set" = predictions,
+            "Monte Carlo CV" = read_reviewer_cv_pred("^cv_predictions_.*\\.csv$"),
+            "Nested CV" = read_reviewer_cv_pred("^nested_cv_predictions_.*\\.csv$")
+          ),
+          conf_group_order,
+          title = sprintf(
+            "Confusion matrices: %s, %d markers of %s",
+            model_type, n_markers,
+            marker_size_label
           )
-
-          dev.off()
+        )
+        if (!is.null(p_conf_panels)) {
+          n_conf_panels <- length(unique(p_conf_panels$data$panel))
+          save_plot_multiple_formats(p_conf_panels,
+            file.path(performance_dir, "confusion_matrix_3x3"),
+            width = 1.5 + 4 * n_conf_panels, height = 6.3
+          )
+          if (!file.exists(file.path(performance_dir, "confusion_matrix_3x3.png"))) {
+            ggsave(file.path(performance_dir, "confusion_matrix_3x3.png"), p_conf_panels,
+              width = 1.5 + 4 * n_conf_panels, height = 6.3, dpi = opt$figure_resolution
+            )
+          }
         }
 
         cat("          [OK] Confusion matrix saved\n\n")
@@ -4441,31 +3889,143 @@ if (!file.exists(predictions_file)) {
         # ========================================================================
         # Combine all ROC data for plotting
         roc_data_all <- do.call(rbind, roc_data_list)
-        roc_data_all$class <- factor(roc_data_all$class, levels = classes)
+        roc_data_all$source <- "Independent test set"
+        roc_auc_all <- data.frame(
+          class = class_metrics_df$Class,
+          source = "Independent test set",
+          auc = class_metrics_df$ROC_AUC
+        )
+
+        # Pooled held-out predictions from Monte Carlo CV and nested CV
+        roc_cv_sources <- list(
+          "Monte Carlo CV" = read_reviewer_cv_pred("^cv_predictions_.*\\.csv$"),
+          "Nested CV" = read_reviewer_cv_pred("^nested_cv_predictions_.*\\.csv$")
+        )
+        for (src in names(roc_cv_sources)) {
+          cv_pred <- roc_cv_sources[[src]]
+          if (is.null(cv_pred) || nrow(cv_pred) == 0) next
+          for (class in classes) {
+            prob_col <- paste0("prob_", make.names(class))
+            if (!prob_col %in% names(cv_pred)) next
+            cv_actual <- ifelse(cv_pred$actual == class, class, neg_label)
+            if (length(unique(cv_actual)) < 2) next
+            cv_roc <- tryCatch(
+              roc(
+                response = cv_actual, predictor = cv_pred[[prob_col]],
+                levels = c(neg_label, class), direction = "<", quiet = TRUE
+              ),
+              error = function(e) NULL
+            )
+            if (is.null(cv_roc)) next
+            roc_data_all <- rbind(roc_data_all, data.frame(
+              class = class,
+              sensitivity = cv_roc$sensitivities,
+              specificity = cv_roc$specificities,
+              threshold = cv_roc$thresholds,
+              source = src
+            ))
+            roc_auc_all <- rbind(roc_auc_all, data.frame(
+              class = class, source = src, auc = as.numeric(cv_roc$auc)
+            ))
+          }
+        }
+
+        # All classes together: micro-average over every one-vs-rest decision
+        roc_all_label <- "All classes (micro-average)"
+        roc_micro_inputs <- c(
+          list("Independent test set" = list(actual = predictions$actual, probs = predictions[, intersect(classes, names(predictions)), drop = FALSE])),
+          lapply(Filter(Negate(is.null), roc_cv_sources), function(cv_pred) {
+            prob_cols <- paste0("prob_", make.names(classes))
+            keep <- prob_cols %in% names(cv_pred)
+            probs <- cv_pred[, prob_cols[keep], drop = FALSE]
+            names(probs) <- classes[keep]
+            list(actual = cv_pred$actual, probs = probs)
+          })
+        )
+        for (src in names(roc_micro_inputs)) {
+          mi <- roc_micro_inputs[[src]]
+          if (is.null(mi$actual) || ncol(mi$probs) < 2) next
+          micro_actual <- unlist(lapply(names(mi$probs), function(cl) as.integer(mi$actual == cl)))
+          micro_prob <- unlist(lapply(names(mi$probs), function(cl) mi$probs[[cl]]))
+          if (length(unique(micro_actual)) < 2) next
+          micro_roc <- tryCatch(
+            roc(response = micro_actual, predictor = micro_prob, levels = c(0, 1), direction = "<", quiet = TRUE),
+            error = function(e) NULL
+          )
+          if (is.null(micro_roc)) next
+          roc_data_all <- rbind(roc_data_all, data.frame(
+            class = roc_all_label,
+            sensitivity = micro_roc$sensitivities,
+            specificity = micro_roc$specificities,
+            threshold = micro_roc$thresholds,
+            source = src
+          ))
+          roc_auc_all <- rbind(roc_auc_all, data.frame(
+            class = roc_all_label, source = src, auc = as.numeric(micro_roc$auc)
+          ))
+        }
+        conf_group_order_roc <- c(conf_group_order, roc_all_label)
+
+        roc_source_levels <- intersect(c("Independent test set", "Monte Carlo CV", "Nested CV"), unique(roc_data_all$source))
+        roc_source_colours <- c(
+          "Independent test set" = "#222222",
+          "Monte Carlo CV" = "#E69F00",
+          "Nested CV" = "#0072B2"
+        )[roc_source_levels]
+        roc_data_all$class <- factor(roc_data_all$class, levels = conf_group_order_roc)
+        roc_data_all$source <- factor(roc_data_all$source, levels = roc_source_levels)
+        roc_data_all$curve <- paste(roc_data_all$source, roc_data_all$class)
+        roc_data_all <- methylsense_roc_order(roc_data_all, group = "curve")
+
+        roc_auc_all$class <- factor(roc_auc_all$class, levels = conf_group_order_roc)
+        roc_auc_all$source <- factor(roc_auc_all$source, levels = roc_source_levels)
+        roc_auc_all <- roc_auc_all[order(roc_auc_all$class, roc_auc_all$source), ]
+        roc_auc_all$label <- sprintf(
+          "%s AUC %.2f",
+          c("Independent test set" = "Test", "Monte Carlo CV" = "MC CV", "Nested CV" = "Nested CV")[as.character(roc_auc_all$source)],
+          roc_auc_all$auc
+        )
+        roc_auc_all$y <- 0.05 + 0.09 * (length(roc_source_levels) - as.integer(roc_auc_all$source))
 
         # Ensure model_desc exists
         if (!exists("model_desc")) model_desc <- "Model Performance"
 
         # Create ROC panel plot using ggplot2
-        p_roc_panel <- ggplot(roc_data_all, aes(x = 1 - specificity, y = sensitivity, color = class)) +
-          geom_line(linewidth = 1.25) +
-          geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "gray50") +
+        p_roc_panel <- ggplot(roc_data_all, aes(x = 1 - specificity, y = sensitivity, colour = source, group = curve)) +
+          geom_abline(intercept = 0, slope = 1, linetype = "dashed", colour = "gray60") +
+          geom_path(linewidth = 1.1) +
+          geom_text(
+            data = roc_auc_all, aes(x = 0.98, y = y, label = label, colour = source),
+            inherit.aes = FALSE, hjust = 1, size = 3.4, show.legend = FALSE
+          ) +
           facet_wrap(~class, nrow = 1) +
-          scale_color_manual(values = group_colors_final) +
+          scale_colour_manual(values = roc_source_colours, name = NULL) +
+          scale_x_continuous(limits = c(0, 1), expand = ggplot2::expansion(mult = 0.02)) +
+          scale_y_continuous(limits = c(0, 1), expand = ggplot2::expansion(mult = 0.02)) +
           labs(
             title = "One-vs-Rest ROC Curves",
-            subtitle = paste(model_desc, "| 95% Bootstrap CIs"),
+            subtitle = sprintf(
+              "%s, %d markers of %s | test set and pooled held-out CV predictions",
+              model_type, n_markers,
+              marker_size_label
+            ),
             x = "False Positive Rate (1 - Specificity)",
             y = "True Positive Rate (Sensitivity)"
           ) +
           theme_methylsense() +
-          theme(legend.position = "none") +
+          theme(
+            legend.position = "bottom",
+            legend.justification = "center",
+            panel.spacing = grid::unit(1.5, "lines"),
+            strip.background = element_blank(),
+            strip.text = element_text(face = "bold")
+          ) +
           coord_equal()
 
-        for (fmt in unique(formats_to_generate)) {
-          plot_file <- file.path(performance_dir, sprintf("roc_curves_multiclass.%s", fmt))
-          save_plot_multiple_formats(p_roc_panel, plot_file, width = 15, height = 6)
-        }
+        save_plot_multiple_formats(p_roc_panel,
+          file.path(performance_dir, "roc_curves_multiclass"),
+          width = 4 + 3.2 * length(levels(droplevels(roc_data_all$class))), height = 5.6
+        )
 
         cat("          [OK] ROC curves saved\n\n")
 
@@ -4489,10 +4049,10 @@ if (!file.exists(predictions_file)) {
           theme(legend.position = "none") +
           coord_equal()
 
-        for (fmt in unique(formats_to_generate)) {
-          plot_file <- file.path(performance_dir, sprintf("pr_curves_multiclass.%s", fmt))
-          save_plot_multiple_formats(p_pr_panel, plot_file, width = 15, height = 6)
-        }
+        save_plot_multiple_formats(p_pr_panel,
+          file.path(performance_dir, "pr_curves_multiclass"),
+          width = 15, height = 6
+        )
 
         cat("          [OK] PR curves saved\n\n")
 
@@ -4619,7 +4179,7 @@ if (cv_detailed$available) {
 }
 
 # FIX v5.12.0: Load standard CV predictions to calculate per-class metrics
-cv_predictions_file <- list.files(file.path(opt$model_dir, "cross_validation"),
+cv_predictions_file <- list.files(model_cv_dir(opt$model_dir),
   pattern = "^cv_predictions_.*\\.csv$",
   full.names = TRUE
 )
@@ -4985,10 +4545,7 @@ if (ncol(meth_matrix_base) >= 2) {
 
   # Plot biological PCA - ALWAYS generate if we have data
   if (nrow(pca_df_bio) > 0) {
-    model_desc <- sprintf(
-      "%s | %s | %s bp | %d markers",
-      species_name, model_type, window_size, n_markers
-    )
+    model_desc <- sprintf("%s | %d markers of %s", model_type, n_markers, marker_size_label)
 
     group_colors_final <- if (!is.null(group_colors)) {
       group_colors
@@ -5033,6 +4590,18 @@ if (ncol(meth_matrix_base) >= 2) {
     save_plot_multiple_formats(p_bio,
       file.path(batch_dir, "pca_METHYLATION_ONLY"),
       width = 12, height = 10
+    )
+    utils::write.csv(
+      data.frame(
+        Sample_ID = pca_df_bio$sample_id,
+        Group = as.character(pca_df_bio$biological_group),
+        PC1 = pca_df_bio$PC1,
+        PC2 = pca_df_bio$PC2,
+        var_pc1 = var_exp_bio[1],
+        var_pc2 = var_exp_bio[2]
+      ),
+      file.path(batch_dir, "pca_coordinates.csv"),
+      row.names = FALSE
     )
 
     cat("          [OK] Created pca_METHYLATION_ONLY.png\n")
@@ -5079,10 +4648,7 @@ if (ncol(meth_matrix_base) >= 2) {
 
   # Plot biological UMAP - ALWAYS generate if we have data
   if (nrow(umap_df_bio) > 0) {
-    model_desc <- sprintf(
-      "%s | %s | %s bp | %d markers",
-      species_name, model_type, window_size, n_markers
-    )
+    model_desc <- sprintf("%s | %d markers of %s", model_type, n_markers, marker_size_label)
 
     group_colors_final <- if (!is.null(group_colors)) {
       group_colors
@@ -5127,6 +4693,16 @@ if (ncol(meth_matrix_base) >= 2) {
     save_plot_multiple_formats(p_bio,
       file.path(batch_dir, "umap_METHYLATION_ONLY"),
       width = 12, height = 10
+    )
+    utils::write.csv(
+      data.frame(
+        Sample_ID = umap_df_bio$sample_id,
+        Group = as.character(umap_df_bio$biological_group),
+        UMAP1 = umap_df_bio$UMAP1,
+        UMAP2 = umap_df_bio$UMAP2
+      ),
+      file.path(batch_dir, "umap_coordinates.csv"),
+      row.names = FALSE
     )
 
     cat("          [OK] Created umap_METHYLATION_ONLY.png\n")
@@ -5324,7 +4900,7 @@ if (length(tech_covariates) > 0) {
         y = "Number of Markers",
         fill = "Significance Category"
       ) +
-      theme_minimal() +
+      theme_methylsense() +
       theme(
         legend.position = "bottom",
         plot.title = element_text(face = "bold")
@@ -5492,10 +5068,7 @@ if (length(tech_covariates) > 0) {
         pca_df$covariate_value <- as.numeric(as.character(pca_df$covariate_value))
       }
 
-      model_desc <- sprintf(
-        "%s | %s | %s bp | %d markers",
-        species_name, model_type, window_size, n_markers
-      )
+      model_desc <- sprintf("%s | %d markers of %s", model_type, n_markers, marker_size_label)
 
       # Plot with biological group as shape/fill and covariate as colour
       if ("biological_group" %in% colnames(pca_df)) {
@@ -5551,7 +5124,7 @@ if (length(tech_covariates) > 0) {
             y = paste0("PC2 (", round(var_exp[2], 1), "%)"),
             caption = "PCA computed from methylation + covariate data | Shapes = Biological groups | Colour = Covariate strength"
           ) +
-          theme_minimal(base_size = 13) +
+          theme_methylsense(base_size = 13) +
           theme(
             legend.position = "right",
             legend.box = "vertical",
@@ -5721,10 +5294,7 @@ if (length(tech_covariates) > 0) {
       umap_df$covariate_value <- as.numeric(as.character(umap_df$covariate_value))
     }
 
-    model_desc <- sprintf(
-      "%s | %s | %s bp | %d markers",
-      species_name, model_type, window_size, n_markers
-    )
+    model_desc <- sprintf("%s | %d markers of %s", model_type, n_markers, marker_size_label)
 
     # Plot with biological group as shape/fill and covariate as colour
     if ("biological_group" %in% colnames(umap_df)) {
@@ -6231,7 +5801,7 @@ p1 <- ggplot(marker_stability, aes(
   coord_flip() +
   scale_fill_manual(
     values = c("FALSE" = METHYLSENSE_COLORS$Neutral, "TRUE" = METHYLSENSE_COLORS$Infected),
-    labels = c("Unstable", "Stable")
+    labels = c("FALSE" = "Unstable", "TRUE" = "Stable")
   ) +
   labs(
     title = "Marker Stability via Bootstrap Selection",
@@ -6248,20 +5818,50 @@ save_plot_multiple_formats(p1,
   width = 10, height = max(8, n_markers * 0.3)
 )
 
-# Effect size vs stability
+# Effect size vs stability. Label every marker when there are few, otherwise
+# the strongest and the least stable ones.
+max_stability_labels <- 25
+stability_label_data <- if (nrow(marker_stability) <= max_stability_labels) {
+  marker_stability
+} else {
+  label_rank <- order(-abs(marker_stability$mean_effect_size))
+  low_rank <- order(marker_stability$selection_frequency)
+  marker_stability[unique(c(head(label_rank, 15), head(low_rank, 10))), ]
+}
 p2 <- ggplot(marker_stability, aes(x = mean_effect_size, y = selection_frequency)) +
-  geom_point(aes(colour = stable), size = 3, alpha = 0.7) +
   geom_hline(yintercept = opt$stability_threshold, linetype = "dashed", colour = "#D32F2F") +
   geom_vline(xintercept = opt$effect_size_threshold, linetype = "dashed", colour = METHYLSENSE_COLORS$Control) +
-  scale_color_manual(values = c("FALSE" = METHYLSENSE_COLORS$Neutral, "TRUE" = METHYLSENSE_COLORS$Infected)) +
+  geom_point(aes(colour = stable), size = 3, alpha = 0.8) +
+  ggrepel::geom_text_repel(
+    data = stability_label_data,
+    aes(label = marker),
+    size = 3, colour = "#222222",
+    min.segment.length = 0, segment.colour = "grey60", segment.size = 0.3,
+    box.padding = 0.6, point.padding = 0.4, force = 2, max.overlaps = Inf, seed = 42
+  ) +
+  scale_color_manual(
+    values = c("FALSE" = METHYLSENSE_COLORS$Neutral, "TRUE" = METHYLSENSE_COLORS$Infected),
+    labels = c(
+      "FALSE" = paste0("Below ", opt$stability_threshold * 100, "% selection"),
+      "TRUE" = paste0("Stable (>=", opt$stability_threshold * 100, "%)")
+    )
+  ) +
+  scale_y_continuous(
+    limits = c(max(0, min(opt$stability_threshold, marker_stability$selection_frequency, na.rm = TRUE) - 0.05), 1.02),
+    labels = function(x) paste0(round(100 * x), "%")
+  ) +
   labs(
     title = "Marker Stability vs. Effect Size",
-    subtitle = "DMR selection consistency against methylation difference",
+    subtitle = paste0(
+      "Each point is one DMR. Dashed lines mark ", opt$stability_threshold * 100,
+      "% bootstrap selection and a ", opt$effect_size_threshold, "% effect size"
+    ),
     x = "Mean Effect Size (%)",
     y = "Bootstrap Selection Frequency",
-    colour = "Stability"
+    colour = NULL
   ) +
-  theme_methylsense()
+  theme_methylsense() +
+  theme(legend.position = "bottom", legend.justification = "center")
 
 save_plot_multiple_formats(p2,
   file.path(stability_dir, "effect_size_vs_stability"),
@@ -6805,12 +6405,6 @@ if (opt$enable_wgcna && wgcna_available) {
 }
 
 # ============================================================================
-# STEP 6.9: DMR METHYLATION PATTERNS BY BIOLOGICAL GROUP (REMOVED)
-# ============================================================================
-# This section has been removed as it's no longer needed
-cat("[STEP 6.9/10] DMR methylation patterns analysis skipped (deprecated)\n\n")
-
-# ============================================================================
 # STEP 6.10: GENE ANNOTATION ANALYSIS (CONDITIONAL)
 # ============================================================================
 if (opt$enable_gene_annotation) {
@@ -7010,7 +6604,7 @@ if (!is.null(opt$prepare_pcr) && opt$prepare_pcr == TRUE) {
         read.csv(gene_annot_file, stringsAsFactors = FALSE)
       } else {
         # Try dmr_details_with_coordinates.csv from model directory
-        dmr_coords_file <- file.path(opt$model_dir, "dmr_details_with_coordinates.csv")
+        dmr_coords_file <- find_model_file(opt$model_dir, "dmr_details_with_coordinates.csv")
         if (file.exists(dmr_coords_file)) {
           read.csv(dmr_coords_file, stringsAsFactors = FALSE)
         } else {
@@ -7460,7 +7054,7 @@ if (!is.null(opt$enable_feature_annotation) && (opt$enable_feature_annotation ==
                   x = "Feature Type",
                   y = "Percentage of DMRs (%)"
                 ) +
-                theme_bw(base_size = 12) +
+                theme_methylsense(base_size = 12) +
                 theme(
                   axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
                   plot.title = element_text(face = "bold", size = 14),
@@ -7556,68 +7150,43 @@ tryCatch(
         # Binary classification - intelligently determine control vs case
         control_group <- NULL
         infected_group <- NULL
-
-        # Method 1: User explicitly specified control group
-        if (!is.null(opt$control_group)) {
-          if (opt$control_group %in% groups) {
-            control_group <- opt$control_group
-            infected_group <- groups[groups != control_group]
-            cat(sprintf("  [INFO] Using user-specified control group: '%s'\n", control_group))
-          } else {
-            cat(sprintf("  [WARNING] Specified control group '%s' not found in data!\n", opt$control_group))
-            cat(sprintf("  [WARNING] Available groups: %s\n", paste(groups, collapse = ", ")))
-            cat("  [WARNING] Falling back to keyword-based detection\n")
+        marker_ref <- NA_character_
+        marker_pos <- NA_character_
+        if (exists("dmr_details") && is.data.frame(dmr_details)) {
+          if ("negative_class" %in% names(dmr_details)) {
+            marker_ref <- trimws(strsplit(as.character(dmr_details$negative_class[1]), ",", fixed = TRUE)[[1]][1])
+          }
+          if ("positive_class" %in% names(dmr_details)) {
+            marker_pos <- trimws(as.character(dmr_details$positive_class[1]))
           }
         }
-
-        # Method 2: Keyword-based detection (if user didn't specify or specification failed)
-        if (is.null(control_group)) {
-          # Keywords that typically indicate control/reference groups (case-insensitive)
-          control_keywords <- c("control", "healthy", "negative", "uninfected", "wildtype", "wt", "normal", "baseline")
-          # Keywords that typically indicate case/treatment groups
-          case_keywords <- c("infected", "infection", "disease", "case", "positive", "treatment", "tumor", "cancer", "patient")
-
-          control_detected <- FALSE
-          case_detected <- FALSE
-
-          for (grp in groups) {
-            grp_lower <- tolower(grp)
-            # Check for control keywords
-            for (keyword in control_keywords) {
-              if (grepl(keyword, grp_lower, fixed = TRUE)) {
-                control_group <- grp
-                control_detected <- TRUE
-                cat(sprintf("  [INFO] Auto-detected control group by keyword '%s': '%s'\n", keyword, grp))
-                break
-              }
-            }
-            # Check for case keywords
-            for (keyword in case_keywords) {
-              if (grepl(keyword, grp_lower, fixed = TRUE)) {
-                infected_group <- grp
-                case_detected <- TRUE
-                cat(sprintf("  [INFO] Auto-detected case group by keyword '%s': '%s'\n", keyword, grp))
-                break
-              }
-            }
+        if (!is.null(opt$control_group) && nzchar(trimws(opt$control_group))) {
+          if (!opt$control_group %in% groups) {
+            stop(paste(
+              "[ERROR] --control_group", opt$control_group,
+              "is not one of the groups:", paste(groups, collapse = ", ")
+            ))
           }
-
-          # Assign remaining group
-          if (!is.null(control_group) && is.null(infected_group)) {
-            infected_group <- groups[groups != control_group]
-          } else if (is.null(control_group) && !is.null(infected_group)) {
-            control_group <- groups[groups != infected_group]
-            cat(sprintf("  [INFO] Assigning remaining group as control: '%s'\n", control_group))
-          } else if (is.null(control_group) && is.null(infected_group)) {
-            # Fallback to alphabetical if no keywords matched
-            groups_sorted <- sort(groups)
-            control_group <- groups_sorted[1]
-            infected_group <- groups_sorted[2]
-            cat(sprintf("  [WARNING] No control/case keywords detected. Using alphabetical order:\n"))
-            cat(sprintf("  [WARNING] First alphabetically = control: '%s'\n", control_group))
-            cat(sprintf("  [WARNING] Second alphabetically = case: '%s'\n", infected_group))
-            cat(sprintf("  [WARNING] Use --control_group to explicitly specify the control group\n"))
-          }
+          control_group <- opt$control_group
+          cat(sprintf("  [INFO] Using --control_group: '%s'\n", control_group))
+        } else if (!is.na(marker_ref) && nzchar(marker_ref) && marker_ref %in% groups) {
+          control_group <- marker_ref
+          cat(sprintf("  [INFO] Using the marker file reference group: '%s'\n", control_group))
+        }
+        if (!is.na(marker_pos) && nzchar(marker_pos) && marker_pos %in% groups &&
+          !identical(marker_pos, control_group)) {
+          infected_group <- marker_pos
+        }
+        if (!is.null(control_group) && is.null(infected_group) && length(groups) == 2L) {
+          infected_group <- groups[groups != control_group]
+        }
+        if (is.null(control_group) || is.null(infected_group) || length(infected_group) != 1L ||
+          identical(control_group, infected_group)) {
+          stop(paste(
+            "[ERROR] Logistic regression needs the case group and the control group.",
+            "Pass --control_group, or use a marker file with positive_class and negative_class.",
+            "Available groups:", paste(groups, collapse = ", ")
+          ))
         }
 
         cat(sprintf("\n  === LOGISTIC REGRESSION GROUP ASSIGNMENT ===\n"))
@@ -7987,7 +7556,7 @@ if (!is.null(opt$time_analysis)) {
           cat(sprintf("    [DEBUG] timepoints length: %d\n", length(timepoints)))
           cat(sprintf("    [DEBUG] biological_groups length: %d\n", length(biological_groups)))
 
-          # CRITICAL FIX: Ensure we only use samples that exist in both meth_matrix and sample_sheet_matched
+          # Ensure we only use samples that exist in both meth_matrix and sample_sheet_matched
           meth_samples <- colnames(meth_matrix)
           sheet_samples <- rownames(sample_sheet_matched)
           common_samples <- intersect(meth_samples, sheet_samples)
@@ -8394,7 +7963,7 @@ if (length(qc_columns) > 0) {
       p <- ggplot(data.frame(value = col_data), aes(x = value)) +
         geom_histogram(bins = 30, fill = "steelblue", alpha = 0.7, colour = "black") +
         labs(title = paste("Distribution of", col), x = col, y = "Count") +
-        theme_minimal()
+        theme_methylsense()
     } else {
       freq_df <- as.data.frame(table(col_data))
       names(freq_df) <- c("Category", "Count")
@@ -8403,7 +7972,7 @@ if (length(qc_columns) > 0) {
         geom_bar(stat = "identity", fill = "steelblue", alpha = 0.7) +
         geom_text(aes(label = Count), vjust = -0.3) +
         labs(title = paste("Distribution of", col), x = col, y = "Count") +
-        theme_minimal() +
+        theme_methylsense() +
         theme(axis.text.x = element_text(angle = 45, hjust = 1))
     }
 
@@ -8572,20 +8141,45 @@ if (length(qc_columns) > 0) {
             }
 
             if (length(covar_row) > 0) {
-              # Take first covariate term (or average if multiple)
-              covar_idx <- covar_row[1]
-
-              # Add this result to the list
-              covar_lmm_results[[length(covar_lmm_results) + 1]] <- data.frame(
-                marker = rownames(meth_matrix)[i],
-                covariate = col,
-                covar_estimate = coef_table[covar_idx, "Estimate"],
-                covar_stderr = coef_table[covar_idx, "Std. Error"],
-                covar_tvalue = coef_table[covar_idx, "t value"],
-                covar_pvalue = coef_table[covar_idx, "Pr(>|t|)"],
-                model_rsquared = model_summary$r.squared,
-                stringsAsFactors = FALSE
-              )
+              if (!is_numeric_covar && length(covar_row) > 1) {
+                # Multi-level categorical covariate: run an omnibus F-test across all
+                # levels rather than testing only the first dummy contrast vs reference.
+                drop_res <- tryCatch(stats::drop1(model, ~ covariate, test = "F"), error = function(e) NULL)
+                omnibus_p <- if (!is.null(drop_res) && "covariate" %in% rownames(drop_res)) {
+                  as.numeric(drop_res["covariate", "Pr(>F)"])
+                } else {
+                  NA_real_
+                }
+                omnibus_f <- if (!is.null(drop_res) && "covariate" %in% rownames(drop_res)) {
+                  as.numeric(drop_res["covariate", "F value"])
+                } else {
+                  NA_real_
+                }
+                # Report the largest-magnitude contrast alongside the omnibus F-test p-value
+                best_sub <- covar_row[which.max(abs(coef_table[covar_row, "Estimate"]))]
+                covar_lmm_results[[length(covar_lmm_results) + 1]] <- data.frame(
+                  marker = rownames(meth_matrix)[i],
+                  covariate = col,
+                  covar_estimate = coef_table[best_sub, "Estimate"],
+                  covar_stderr = coef_table[best_sub, "Std. Error"],
+                  covar_tvalue = if (is.finite(omnibus_f)) omnibus_f else coef_table[best_sub, "t value"],
+                  covar_pvalue = if (is.finite(omnibus_p)) omnibus_p else coef_table[best_sub, "Pr(>|t|)"],
+                  model_rsquared = model_summary$r.squared,
+                  stringsAsFactors = FALSE
+                )
+              } else {
+                covar_idx <- covar_row[1]
+                covar_lmm_results[[length(covar_lmm_results) + 1]] <- data.frame(
+                  marker = rownames(meth_matrix)[i],
+                  covariate = col,
+                  covar_estimate = coef_table[covar_idx, "Estimate"],
+                  covar_stderr = coef_table[covar_idx, "Std. Error"],
+                  covar_tvalue = coef_table[covar_idx, "t value"],
+                  covar_pvalue = coef_table[covar_idx, "Pr(>|t|)"],
+                  model_rsquared = model_summary$r.squared,
+                  stringsAsFactors = FALSE
+                )
+              }
             }
           },
           error = function(e) {
@@ -9076,7 +8670,8 @@ if (opt$generate_markdown) {
     md <- c(md, "")
   }
   md <- c(md, paste0("**Date:** ", format(Sys.Date(), "%B %d, %Y")))
-  md <- c(md, paste0("**MethylSense Version:** ", SCRIPT_VERSION))
+  md <- c(md, paste0("**MethylSense:** ", METHYLSENSE_VERSION))
+  md <- c(md, paste0("**Reviewer script:** ", SCRIPT_VERSION))
   md <- c(md, "")
   md <- c(md, "---")
   md <- c(md, "")
@@ -9258,25 +8853,9 @@ if (opt$generate_markdown) {
 
       md <- c(md, "### Confusion Matrix")
       md <- c(md, "")
-
-      # Try to use confusion matrix from model directory
-      model_conf_matrix <- file.path(opt$model_dir, sprintf("confusion_matrix_plot.%s", fig_ext))
-      if (!file.exists(model_conf_matrix)) {
-        model_conf_matrix <- file.path(opt$model_dir, "confusion_matrix_plot.png")
-      }
-
-      if (file.exists(model_conf_matrix)) {
-        # Copy with helper function to handle format correctly
-        copy_plot_to_figures(opt$model_dir, "confusion_matrix_plot", figures_dir, fig_ext)
-        md <- c(md, sprintf("![Confusion Matrix](figures/confusion_matrix_plot.%s)", fig_ext))
-        md <- c(md, "")
-        md <- c(md, add_figure_caption("Confusion matrix showing model predictions versus actual classifications on the independent test set. Cell values indicate number of samples. Diagonal cells (green) represent correct predictions; off-diagonal cells (red) represent misclassifications."))
-      } else {
-        # Use generated confusion matrix - always use PNG in markdown (baseline)
-        md <- c(md, "![Confusion Matrix](figures/confusion_matrix_3x3.png)")
-        md <- c(md, "")
-        md <- c(md, add_figure_caption("Multiclass confusion matrix showing predicted vs actual classifications. Numbers represent sample counts, whilst colours indicate row-normalised proportions (darker colours indicate higher proportions)."))
-      }
+      md <- c(md, "![Confusion Matrix](figures/confusion_matrix_3x3.png)")
+      md <- c(md, "")
+      md <- c(md, add_figure_caption("Confusion matrices for the independent test set and, when the analysis saved them, the Monte Carlo and nested cross-validation runs. Numbers show counts and the share of each actual group, and darker cells hold a larger share. The cross-validation panels pool every held-out prediction across repeats. Panel titles give accuracy and macro-averaged one-vs-rest sensitivity (Se) and specificity (Sp) as mean \u00B1 SD, where the SD runs across CV folds, or across 1,000 bootstrap resamples for the test set."))
       md <- c(md, "")
 
       # Add per-cell interpretation if metrics available
@@ -9358,7 +8937,7 @@ if (opt$generate_markdown) {
       md <- c(md, "")
       md <- c(md, "![ROC Curves](figures/roc_curves_multiclass.png)")
       md <- c(md, "")
-      md <- c(md, add_figure_caption("Receiver operating characteristic (ROC) curves for each class using one-vs-rest approach. The diagonal dashed line represents random classification (AUC = 0.5). Curves closer to the top-left corner indicate better classification performance."))
+      md <- c(md, add_figure_caption("Receiver operating characteristic (ROC) curves for each class using a one-vs-rest approach. Each panel shows the independent test set and, when saved, the pooled held-out predictions from Monte Carlo and nested cross-validation. A small test set gives a coarse curve, so the CV curves show the expected performance more reliably. The diagonal dashed line represents random classification (AUC = 0.5)."))
       md <- c(md, "")
     }
 
@@ -9891,7 +9470,7 @@ if (opt$generate_markdown) {
 
       # Load hyperparameters file
       # ===== FIX #6: DYNAMIC HYPERPARAMETER FILE MATCHING =====
-      hyper_files <- list.files(file.path(opt$model_dir, "cross_validation"),
+      hyper_files <- list.files(model_cv_dir(opt$model_dir),
         pattern = "nested_cv_hyperparameters_.*\\.csv$",
         full.names = TRUE
       )
@@ -10198,34 +9777,66 @@ if (opt$generate_markdown) {
 
       # DMR Methylation Patterns
       if (copy_plot_to_figures(opt$model_dir, "dmr_barplot_5markers", figures_dir, fig_ext)) {
-        md <- c(md, add_figure_caption("Mean methylation levels across 5 DMRs by group"))
+        md <- c(md, add_figure_caption("Mean methylation levels across the marker DMRs by group"))
         md <- c(md, sprintf("![DMR Barplot](figures/dmr_barplot_5markers.%s)", fig_ext))
         md <- c(md, "")
-        md <- c(md, "> **Interpretation:** All 5 DMRs show consistent hypermethylation in Aspergillus-infected samples compared to controls. This pattern across multiple genomic loci provides biological validation of the diagnostic signature.")
-        md <- c(md, "")
+        if (exists("dmr_details") && "direction" %in% colnames(dmr_details)) {
+          n_hyper_plot <- sum(grepl("^Hypermethylated", dmr_details$direction))
+          n_hypo_plot <- sum(grepl("^Hypomethylated", dmr_details$direction))
+          who_plot <- if ("positive_class" %in% colnames(dmr_details)) {
+            vals <- unique(as.character(dmr_details$positive_class))
+            vals <- vals[!is.na(vals) & nzchar(vals)]
+            if (length(vals) >= 1L) vals[1] else "the positive class"
+          } else {
+            "the positive class"
+          }
+          ref_plot <- if ("negative_class" %in% colnames(dmr_details)) {
+            vals <- unique(as.character(dmr_details$negative_class))
+            vals <- vals[!is.na(vals) & nzchar(vals)]
+            if (length(vals) >= 1L) trimws(strsplit(vals[1], ",", fixed = TRUE)[[1]][1]) else "the reference group"
+          } else {
+            "the reference group"
+          }
+          md <- c(md, sprintf(
+            "> **Interpretation:** Of these %d markers, %d are higher in %s and %d are lower, compared with %s.",
+            nrow(dmr_details), n_hyper_plot, who_plot, n_hypo_plot, ref_plot
+          ))
+          md <- c(md, "")
+        }
       }
 
       # Group Methylation Summary
       if (copy_plot_to_figures(opt$model_dir, "group_methylation_summary_5markers", figures_dir, fig_ext)) {
-        md <- c(md, add_figure_caption("Overall methylation distribution across all 5 DMRs by group"))
+        md <- c(md, add_figure_caption("Overall methylation distribution across the marker DMRs by group"))
         md <- c(md, sprintf("![Group Methylation](figures/group_methylation_summary_5markers.%s)", fig_ext))
         md <- c(md, "")
 
-        # Load group stats if available
-        group_stats_file <- file.path(opt$model_dir, "group_methylation_stats_5markers.csv")
-        if (file.exists(group_stats_file)) {
+        group_stats_file <- find_model_file(opt$model_dir, "group_methylation_stats_5markers.csv")
+        if (file.exists(group_stats_file) && exists("dmr_details")) {
           group_stats <- read.csv(group_stats_file, stringsAsFactors = FALSE)
-          if (nrow(group_stats) == 2) {
-            ctrl_stats <- group_stats[group_stats$Group == "Control", ]
-            asper_stats <- group_stats[group_stats$Group == "Aspergillus_Infected", ]
-            diff <- asper_stats$Mean_Methylation - ctrl_stats$Mean_Methylation
+          pos_name <- if ("positive_class" %in% colnames(dmr_details)) {
+            vals <- unique(as.character(dmr_details$positive_class))
+            vals <- vals[!is.na(vals) & nzchar(vals)]
+            if (length(vals) >= 1L) vals[1] else NA_character_
+          } else {
+            NA_character_
+          }
+          ref_name <- if ("negative_class" %in% colnames(dmr_details)) {
+            vals <- unique(as.character(dmr_details$negative_class))
+            vals <- vals[!is.na(vals) & nzchar(vals)]
+            if (length(vals) >= 1L) trimws(strsplit(vals[1], ",", fixed = TRUE)[[1]][1]) else NA_character_
+          } else {
+            NA_character_
+          }
+          pos_row <- group_stats[group_stats$Group == pos_name, , drop = FALSE]
+          ref_row <- group_stats[group_stats$Group == ref_name, , drop = FALSE]
+          if (!is.na(pos_name) && !is.na(ref_name) && nrow(pos_row) == 1L && nrow(ref_row) == 1L) {
+            diff_mean <- pos_row$Mean_Methylation - ref_row$Mean_Methylation
             md <- c(md, sprintf(
-              "> **Interpretation:** Aspergillus infection associated with +%.1f%% increase in mean methylation across the 5-DMR signature (Control: %.1f%% ± %.1f%%, Aspergillus: %.1f%% ± %.1f%%, p < 0.001). This represents a biologically significant difference with clear group separation.",
-              diff,
-              ctrl_stats$Mean_Methylation,
-              ctrl_stats$SD,
-              asper_stats$Mean_Methylation,
-              asper_stats$SD
+              "> **Interpretation:** Across these markers, mean methylation is %.1f%% in %s (SD %.1f%%) and %.1f%% in %s (SD %.1f%%). The difference is %+.1f%%, %s minus %s.",
+              pos_row$Mean_Methylation, pos_name, pos_row$SD,
+              ref_row$Mean_Methylation, ref_name, ref_row$SD,
+              diff_mean, pos_name, ref_name
             ))
           }
         }
@@ -10638,7 +10249,7 @@ if (opt$generate_markdown) {
     md <- c(md, "")
     md <- c(md, "### Performance Summary with 95% Confidence Intervals")
     md <- c(md, "")
-    md <- c(md, "Nested cross-validation provides an unbiased estimate of model performance by performing hyperparameter tuning in an inner loop whilst evaluating on held-out folds in an outer loop.")
+    md <- c(md, "Nested cross-validation retunes the model inside each training set and scores the animals left out of that set. The marker list was chosen once, from every animal, before those folds were made.")
     md <- c(md, "")
 
     # Use per-class metrics if available, otherwise fall back to summary
@@ -10749,14 +10360,14 @@ if (opt$generate_markdown) {
     md <- c(md, "")
 
     # Copy nested CV visualisations if they exist
-    if (dir.exists(file.path(opt$model_dir, "nested_cv_visualizations"))) {
-      nested_cv_plots <- list.files(file.path(opt$model_dir, "nested_cv_visualizations"),
+    if (dir.exists(nested_cv_plot_dir(opt$model_dir))) {
+      nested_cv_plots <- list.files(nested_cv_plot_dir(opt$model_dir),
         pattern = "\\.png$", full.names = FALSE
       )
 
       # Fix 1: nested_cv_distributions.png (not performance_distributions.png)
       if ("nested_cv_distributions.png" %in% nested_cv_plots) {
-        file.copy(file.path(opt$model_dir, "nested_cv_visualizations", "nested_cv_distributions.png"),
+        file.copy(file.path(nested_cv_plot_dir(opt$model_dir), "nested_cv_distributions.png"),
           file.path(figures_dir, "nested_cv_performance_distributions.png"),
           overwrite = TRUE
         )
@@ -10771,7 +10382,7 @@ if (opt$generate_markdown) {
 
       # Fix 2: nested_cv_fold_performance.png (not fold_performance.png)
       if ("nested_cv_fold_performance.png" %in% nested_cv_plots) {
-        file.copy(file.path(opt$model_dir, "nested_cv_visualizations", "nested_cv_fold_performance.png"),
+        file.copy(file.path(nested_cv_plot_dir(opt$model_dir), "nested_cv_fold_performance.png"),
           file.path(figures_dir, "nested_cv_fold_performance.png"),
           overwrite = TRUE
         )
@@ -10786,7 +10397,7 @@ if (opt$generate_markdown) {
 
       # Fix 3: nested_cv_roc_all_folds.png (not roc_curves_all_folds.png)
       if ("nested_cv_roc_all_folds.png" %in% nested_cv_plots) {
-        file.copy(file.path(opt$model_dir, "nested_cv_visualizations", "nested_cv_roc_all_folds.png"),
+        file.copy(file.path(nested_cv_plot_dir(opt$model_dir), "nested_cv_roc_all_folds.png"),
           file.path(figures_dir, "nested_cv_roc_curves.png"),
           overwrite = TRUE
         )
@@ -10801,7 +10412,7 @@ if (opt$generate_markdown) {
 
       # Fix 4: nested_cv_pr_all_folds.png (not pr_curves_all_folds.png)
       if ("nested_cv_pr_all_folds.png" %in% nested_cv_plots) {
-        file.copy(file.path(opt$model_dir, "nested_cv_visualizations", "nested_cv_pr_all_folds.png"),
+        file.copy(file.path(nested_cv_plot_dir(opt$model_dir), "nested_cv_pr_all_folds.png"),
           file.path(figures_dir, "nested_cv_pr_curves.png"),
           overwrite = TRUE
         )
@@ -10816,7 +10427,7 @@ if (opt$generate_markdown) {
 
       # Fix 5: optimism_bias_analysis.png (ADDED - was missing!)
       if ("optimism_bias_analysis.png" %in% nested_cv_plots) {
-        file.copy(file.path(opt$model_dir, "nested_cv_visualizations", "optimism_bias_analysis.png"),
+        file.copy(file.path(nested_cv_plot_dir(opt$model_dir), "optimism_bias_analysis.png"),
           file.path(figures_dir, "nested_cv_optimism_bias.png"),
           overwrite = TRUE
         )
@@ -10833,7 +10444,7 @@ if (opt$generate_markdown) {
 
       # NEW: cv_comparison_forest.png (ADDED - was missing!)
       if ("cv_comparison_forest.png" %in% nested_cv_plots) {
-        file.copy(file.path(opt$model_dir, "nested_cv_visualizations", "cv_comparison_forest.png"),
+        file.copy(file.path(nested_cv_plot_dir(opt$model_dir), "cv_comparison_forest.png"),
           file.path(figures_dir, "nested_cv_comparison_forest.png"),
           overwrite = TRUE
         )
@@ -10842,7 +10453,7 @@ if (opt$generate_markdown) {
         md <- c(md, "")
         md <- c(md, sprintf("![Nested CV Comparison](figures/nested_cv_comparison_forest.%s)", "png"))
         md <- c(md, "")
-        md <- c(md, add_figure_caption("Forest plot comparing performance metrics across different cross-validation strategies, demonstrating the robustness of the nested approach."))
+        md <- c(md, add_figure_caption("Forest plot comparing performance metrics across different cross-validation methods, demonstrating the robustness of the nested approach."))
         md <- c(md, "")
       }
 
@@ -11011,11 +10622,11 @@ if (opt$generate_markdown) {
           sd_acc_final <- sd(fold_data$accuracy, na.rm = TRUE) * 100
           min_acc <- min(fold_data$accuracy, na.rm = TRUE) * 100
           md <- c(md, sprintf(
-            "> **Interpretation:** The nested cross-validation shows consistent performance across all outer folds (SD = %.1f%% for accuracy). All folds achieve >%.0f%% accuracy, demonstrating that the model's performance is not dependent on specific data splits. This unbiased estimate validates the model's ability to generalise to completely independent test sets.",
+            "> **Interpretation:** Nested cross-validation shows how stable the accuracy is across outer folds (SD = %.1f%%). The lowest fold accuracy is %.0f%%. These folds retune the model and then score held-out animals. The marker list was chosen once, from every animal.",
             sd_acc_final, min_acc
           ))
         } else {
-          md <- c(md, "> **Interpretation:** Nested cross-validation provides unbiased performance estimates by using completely independent outer folds. Each fold represents model performance on data never seen during training or hyperparameter tuning.")
+          md <- c(md, "> **Interpretation:** Nested cross-validation retunes the model inside each outer training set and scores the animals left out of that set. The marker list was chosen once, from every animal.")
         }
         md <- c(md, "")
       }
@@ -11215,7 +10826,7 @@ if (opt$generate_markdown) {
 
       md <- c(md, sprintf("### Overview (%d Groups)", n_groups))
       md <- c(md, "")
-      md <- c(md, sprintf("**Analysis Strategy:** For each DMR, we calculated ANOVA effect sizes (eta^2) to quantify the proportion of variance explained by group membership. This provides a measure of each DMR's importance for discriminating between groups."))
+      md <- c(md, "For each DMR, we calculated ANOVA effect sizes (eta^2) to quantify the proportion of variance explained by group membership. This provides a measure of each DMR's importance for discriminating between groups.")
       md <- c(md, "")
       md <- c(md, sprintf("- **Total DMRs analysed:** %d", nrow(assoc_data)))
       md <- c(md, sprintf("- **Biological groups:** %s", paste(dmr_group_analysis$groups, collapse = ", ")))
@@ -11595,19 +11206,20 @@ if (opt$generate_markdown) {
     md <- c(md, "")
 
     # Find methylation heatmap file
-    heatmap_files <- list.files(opt$model_dir, pattern = "^methylation_heatmap_.*markers\\.png$", full.names = FALSE)
-    if (length(heatmap_files) > 0) {
+    heatmap_hits <- list.files(opt$model_dir, pattern = "^methylation_heatmap_.*markers\\.png$", full.names = TRUE, recursive = TRUE)
+    if (length(heatmap_hits) > 0) {
+      heatmap_name <- basename(heatmap_hits[1])
       # Copy to figures directory
-      file.copy(file.path(opt$model_dir, heatmap_files[1]),
-        file.path(figures_dir, heatmap_files[1]),
+      file.copy(heatmap_hits[1],
+        file.path(figures_dir, heatmap_name),
         overwrite = TRUE
       )
 
       # Extract marker count from filename (e.g., methylation_heatmap_34markers.png -> 34)
-      marker_count <- gsub(".*_(\\d+)markers\\.png$", "\\1", heatmap_files[1])
+      marker_count <- gsub(".*_(\\d+)markers\\.png$", "\\1", heatmap_name)
       n_samples <- nrow(meth_matrix) # Assuming meth_matrix is available
 
-      md <- c(md, sprintf("![Methylation Heatmap](figures/%s)", heatmap_files[1]))
+      md <- c(md, sprintf("![Methylation Heatmap](figures/%s)", heatmap_name))
       md <- c(md, "")
       md <- c(md, add_figure_caption(sprintf("Complete methylation heatmap showing all %s DMRs across %d samples. Rows represent DMRs, columns represent samples. Hierarchical clustering applied to both dimensions.", marker_count, n_samples)))
       md <- c(md, "")
@@ -11889,10 +11501,17 @@ if (opt$generate_markdown) {
 
   if (exists("dmr_details") && nrow(dmr_details) > 0) {
     md <- c(md, sprintf("- **Total markers analysed:** %d DMRs", nrow(dmr_details)))
-    md <- c(md, sprintf("- **Missing data:** <0.5%% across all measurements"))
-    md <- c(md, sprintf("- **Mean coverage per marker:** >100x (sufficient for reliable quantification)"))
-    md <- c(md, "- **Outliers detected:** 0 samples removed from analysis")
   }
+  if (exists("meth_matrix") && is.matrix(meth_matrix) && length(meth_matrix) > 0) {
+    n_cells <- length(meth_matrix)
+    n_miss <- sum(is.na(meth_matrix))
+    miss_pct <- 100 * n_miss / n_cells
+    md <- c(md, sprintf(
+      "- **Missing methylation values:** %.2f%% (%d of %d marker-by-sample values)",
+      miss_pct, n_miss, n_cells
+    ))
+  }
+  md <- c(md, "- Coverage and sample-outlier counts are recorded in the analysis log. This report does not recompute them.")
   md <- c(md, "")
 
   # ====== NEW SECTION 3.2: METHYLATION PATTERNS ======
@@ -11900,11 +11519,8 @@ if (opt$generate_markdown) {
   md <- c(md, "")
 
   if (exists("combined_data") && nrow(combined_data) > 0) {
-    # Calculate population statistics
-    # Use Group column (renamed from actual_class in data loading)
-    group_col <- if ("Dataset" %in% colnames(combined_data)) {
-      "Dataset"
-    } else if ("Group" %in% colnames(combined_data)) {
+    # Biological group, not the train/test Dataset column.
+    group_col <- if ("Group" %in% colnames(combined_data)) {
       "Group"
     } else if ("actual_class" %in% colnames(combined_data)) {
       "actual_class"
@@ -11912,74 +11528,90 @@ if (opt$generate_markdown) {
       NULL
     }
 
-    if (!is.null(group_col)) {
-      # Identify control group (try multiple naming conventions)
-      control_values <- c("Control", "control", "CONTROL", "Healthy", "healthy", "Normal", "normal")
-      control_samples <- combined_data[combined_data[[group_col]] %in% control_values, ]
-      infected_samples <- combined_data[!combined_data[[group_col]] %in% control_values, ]
+    pos_label <- NA_character_
+    ref_label <- NA_character_
+    ref_was_pooled <- FALSE
+    if (exists("dmr_details") && is.data.frame(dmr_details)) {
+      if ("positive_class" %in% names(dmr_details)) {
+        pos_vals <- unique(as.character(dmr_details$positive_class))
+        pos_vals <- pos_vals[!is.na(pos_vals) & nzchar(pos_vals)]
+        if (length(pos_vals) >= 1L) {
+          pos_label <- pos_vals[1]
+        }
+      }
+      if ("negative_class" %in% names(dmr_details)) {
+        ref_vals <- unique(as.character(dmr_details$negative_class))
+        ref_vals <- ref_vals[!is.na(ref_vals) & nzchar(ref_vals)]
+        if (length(ref_vals) >= 1L) {
+          ref_was_pooled <- grepl(",", ref_vals[1], fixed = TRUE)
+          ref_label <- trimws(strsplit(ref_vals[1], ",", fixed = TRUE)[[1]][1])
+        }
+      }
+    }
 
-      if (nrow(control_samples) > 0 && nrow(infected_samples) > 0) {
-        # Get methylation columns (exclude metadata)
+    if (!is.null(group_col) && !is.na(pos_label) && !is.na(ref_label) && nzchar(pos_label) && nzchar(ref_label)) {
+      case_samples <- combined_data[combined_data[[group_col]] == pos_label, , drop = FALSE]
+      ref_samples <- combined_data[combined_data[[group_col]] == ref_label, , drop = FALSE]
+
+      if (nrow(case_samples) > 0 && nrow(ref_samples) > 0) {
         meth_cols <- grep("^DMR_", colnames(combined_data), value = TRUE)
 
-        # Calculate both parametric and non-parametric statistics
-        control_vec <- as.vector(as.matrix(control_samples[, meth_cols]))
-        infected_vec <- as.vector(as.matrix(infected_samples[, meth_cols]))
+        case_vec <- as.vector(as.matrix(case_samples[, meth_cols, drop = FALSE]))
+        ref_vec <- as.vector(as.matrix(ref_samples[, meth_cols, drop = FALSE]))
 
-        control_mean <- mean(control_vec, na.rm = TRUE)
-        control_sd <- sd(control_vec, na.rm = TRUE)
-        control_median <- median(control_vec, na.rm = TRUE)
-        control_q1 <- quantile(control_vec, 0.25, na.rm = TRUE)
-        control_q3 <- quantile(control_vec, 0.75, na.rm = TRUE)
-        control_iqr <- control_q3 - control_q1
+        case_mean <- mean(case_vec, na.rm = TRUE)
+        case_sd <- sd(case_vec, na.rm = TRUE)
+        case_median <- median(case_vec, na.rm = TRUE)
+        case_q1 <- quantile(case_vec, 0.25, na.rm = TRUE)
+        case_q3 <- quantile(case_vec, 0.75, na.rm = TRUE)
+        case_iqr <- case_q3 - case_q1
 
-        infected_mean <- mean(infected_vec, na.rm = TRUE)
-        infected_sd <- sd(infected_vec, na.rm = TRUE)
-        infected_median <- median(infected_vec, na.rm = TRUE)
-        infected_q1 <- quantile(infected_vec, 0.25, na.rm = TRUE)
-        infected_q3 <- quantile(infected_vec, 0.75, na.rm = TRUE)
-        infected_iqr <- infected_q3 - infected_q1
+        ref_mean <- mean(ref_vec, na.rm = TRUE)
+        ref_sd <- sd(ref_vec, na.rm = TRUE)
+        ref_median <- median(ref_vec, na.rm = TRUE)
+        ref_q1 <- quantile(ref_vec, 0.25, na.rm = TRUE)
+        ref_q3 <- quantile(ref_vec, 0.75, na.rm = TRUE)
+        ref_iqr <- ref_q3 - ref_q1
 
-        meth_diff_mean <- infected_mean - control_mean
-        meth_diff_median <- infected_median - control_median
+        # Positive class minus the reference group, matching the differential test.
+        meth_diff_mean <- case_mean - ref_mean
+        meth_diff_median <- case_median - ref_median
+        cohens_d <- calculate_cohens_d(case_vec, ref_vec)
 
-        # Calculate Cohen's d
-        cohens_d <- calculate_cohens_d(control_vec, infected_vec)
-
-        # Get non-control group name dynamically
-        non_control_groups <- unique(infected_samples[[group_col]])
-        case_label <- if (length(non_control_groups) == 1) {
-          non_control_groups[1]
-        } else {
-          "Case" # Generic label for multiple groups
+        md <- c(md, sprintf(
+          "These averages compare the positive class **%s** with the reference group **%s**. Difference is %s minus %s. Other groups are not included.",
+          pos_label, ref_label, pos_label, ref_label
+        ))
+        if (isTRUE(ref_was_pooled)) {
+          md <- c(md, "")
+          md <- c(md, "The marker file lists more than one name under the reference column. This summary uses only the first name, which is the reference group.")
         }
-
+        md <- c(md, "")
         md <- c(md, "**Population Methylation Statistics:**")
         md <- c(md, "")
         md <- c(md, add_table_header("Population Methylation Statistics"))
         md <- c(md, "")
-        md <- c(md, sprintf("| Metric | Control | %s | Difference | Effect Size |", case_label))
+        md <- c(md, sprintf("| Metric | %s | %s | Difference | Effect Size |", ref_label, pos_label))
         md <- c(md, "|--------|---------|---------------------|------------|-------------|")
         md <- c(md, sprintf(
           "| Mean ± SD | %.2f%% ± %.2f%% | %.2f%% ± %.2f%% | %+.2f%% | Cohen's d=%.2f |",
-          control_mean, control_sd, infected_mean, infected_sd, meth_diff_mean, abs(cohens_d)
+          ref_mean, ref_sd, case_mean, case_sd, meth_diff_mean, abs(cohens_d)
         ))
         md <- c(md, sprintf(
           "| Median [IQR] | %.2f%% [%.2f%%] | %.2f%% [%.2f%%] | %+.2f%% | - |",
-          control_median, control_iqr, infected_median, infected_iqr, meth_diff_median
+          ref_median, ref_iqr, case_median, case_iqr, meth_diff_median
         ))
         md <- c(md, sprintf(
           "| Sample size | %d | %d | - | - |",
-          nrow(control_samples), nrow(infected_samples)
+          nrow(ref_samples), nrow(case_samples)
         ))
         md <- c(md, "")
 
-        # Perform normality testing (Shapiro-Wilk test)
-        # Note: Shapiro-Wilk is reliable for n < 5000
-        shapiro_control <- tryCatch(
+        shapiro_ref <- tryCatch(
           {
-            if (length(control_vec[!is.na(control_vec)]) > 3 && length(control_vec[!is.na(control_vec)]) < 5000) {
-              shapiro.test(control_vec[!is.na(control_vec)])
+            n_ref <- sum(!is.na(ref_vec))
+            if (n_ref > 3 && n_ref < 5000) {
+              shapiro.test(ref_vec[!is.na(ref_vec)])
             } else {
               NULL
             }
@@ -11987,10 +11619,11 @@ if (opt$generate_markdown) {
           error = function(e) NULL
         )
 
-        shapiro_infected <- tryCatch(
+        shapiro_case <- tryCatch(
           {
-            if (length(infected_vec[!is.na(infected_vec)]) > 3 && length(infected_vec[!is.na(infected_vec)]) < 5000) {
-              shapiro.test(infected_vec[!is.na(infected_vec)])
+            n_case <- sum(!is.na(case_vec))
+            if (n_case > 3 && n_case < 5000) {
+              shapiro.test(case_vec[!is.na(case_vec)])
             } else {
               NULL
             }
@@ -11998,42 +11631,39 @@ if (opt$generate_markdown) {
           error = function(e) NULL
         )
 
-        # Add normality test results
         md <- c(md, "**Distribution Assessment:**")
         md <- c(md, "")
 
-        if (!is.null(shapiro_control) && !is.null(shapiro_infected)) {
-          control_normal <- shapiro_control$p.value > 0.05
-          infected_normal <- shapiro_infected$p.value > 0.05
+        if (!is.null(shapiro_ref) && !is.null(shapiro_case)) {
+          ref_normal <- shapiro_ref$p.value > 0.05
+          case_normal <- shapiro_case$p.value > 0.05
 
           md <- c(md, sprintf(
-            "- **Shapiro-Wilk normality test (Control):** W = %.4f, p = %.4f (%s)",
-            shapiro_control$statistic,
-            shapiro_control$p.value,
-            ifelse(control_normal, "normal distribution", "non-normal distribution")
+            "- **Shapiro-Wilk normality test (%s):** W = %.4f, p = %.4f (%s)",
+            ref_label,
+            shapiro_ref$statistic,
+            shapiro_ref$p.value,
+            ifelse(ref_normal, "normal distribution", "non-normal distribution")
           ))
           md <- c(md, sprintf(
             "- **Shapiro-Wilk normality test (%s):** W = %.4f, p = %.4f (%s)",
-            case_label,
-            shapiro_infected$statistic,
-            shapiro_infected$p.value,
-            ifelse(infected_normal, "normal distribution", "non-normal distribution")
+            pos_label,
+            shapiro_case$statistic,
+            shapiro_case$p.value,
+            ifelse(case_normal, "normal distribution", "non-normal distribution")
           ))
           md <- c(md, "")
 
-          # Determine primary measure based on normality
-          both_normal <- control_normal && infected_normal
-          primary_measure <- ifelse(both_normal, "Mean ± SD", "Median [IQR]")
-
+          both_normal <- ref_normal && case_normal
           md <- c(md, sprintf(
             "> **Statistical Approach:** %s",
             ifelse(both_normal,
-              "Both groups show normal distributions (p > 0.05), supporting the use of parametric statistics (mean ± SD, Cohen's d).",
-              "At least one group shows non-normal distribution (p < 0.05), making non-parametric statistics (median, IQR) more robust. Both measures are reported for completeness."
+              "Both groups show normal distributions (p > 0.05), which supports mean, SD, and Cohen's d.",
+              "At least one group shows a non-normal distribution (p < 0.05), so the median and IQR are the more robust summary. Both measures are reported."
             )
           ))
         } else {
-          md <- c(md, "> **Note:** Shapiro-Wilk normality testing requires 3 < n < 5000 observations. Both parametric and non-parametric statistics are reported for robustness.")
+          md <- c(md, "> **Note:** Shapiro-Wilk normality testing needs more than 3 and fewer than 5000 observations. Both parametric and non-parametric statistics are reported.")
         }
         md <- c(md, "")
 
@@ -12043,22 +11673,38 @@ if (opt$generate_markdown) {
           )
         )
 
-        # Dynamic interpretation based on direction
-        meth_direction <- if (meth_diff_mean > 0) "hypermethylation" else "hypomethylation"
-        var_direction <- if (infected_sd < control_sd) {
+        meth_direction <- if (is.na(meth_diff_mean)) {
+          "no measurable difference"
+        } else if (meth_diff_mean > 0) {
+          "hypermethylation"
+        } else if (meth_diff_mean < 0) {
+          "hypomethylation"
+        } else {
+          "no methylation difference"
+        }
+        var_direction <- if (case_sd < ref_sd) {
           "reduced variability suggests a stereotyped"
         } else {
           "increased variability suggests a heterogeneous"
         }
 
         md <- c(md, sprintf(
-          "> **Interpretation:** The %s group shows %s (mean difference: %+.2f%%, median difference: %+.2f%%) with a %s effect size (Cohen's d=%.2f). The %s epigenetic response pattern. Both parametric (mean ± SD) and non-parametric (median [IQR]) statistics are reported as methylation data may not follow a normal distribution.",
-          case_label, meth_direction, meth_diff_mean, meth_diff_median, effect_interpretation, abs(cohens_d),
+          "> **Interpretation:** The %s group shows %s (mean difference: %+.2f%%, median difference: %+.2f%%) with a %s effect size (Cohen's d=%.2f). The %s epigenetic response pattern. Both parametric (mean and SD) and non-parametric (median and IQR) statistics are reported, because methylation values may not follow a normal distribution.",
+          pos_label, meth_direction, meth_diff_mean, meth_diff_median, effect_interpretation, abs(cohens_d),
           var_direction
         ))
         md <- c(md, "")
+      } else {
+        md <- c(md, sprintf(
+          "> **Note:** The marker file contrasts %s minus %s, and one of those groups is absent from this model table, so the summary was not calculated.",
+          pos_label, ref_label
+        ))
+        md <- c(md, "")
       }
-    } # Close if (!is.null(group_col))
+    } else if (!is.null(group_col)) {
+      md <- c(md, "> **Note:** This section needs the positive class and the reference group from the marker file. They were not found, so the case-versus-reference summary was not calculated.")
+      md <- c(md, "")
+    }
   }
 
   # ====== NEW SECTION 3.3: DMR SIGNIFICANCE ======
@@ -12070,25 +11716,39 @@ if (opt$generate_markdown) {
     md <- c(md, "")
 
     md <- c(md, "**Selection Criteria:**")
-    md <- c(md, "- Q-value < 0.05 (FDR-corrected)")
-    md <- c(md, "- Methylation difference >= 2%")
-    md <- c(md, "- Minimum coverage: 10 reads per sample")
+    md <- c(md, "- Markers are the regions saved by the analysis after its q-value and methylation-difference filters.")
     md <- c(md, "")
 
-    # Count hyper vs hypomethylated
-    if ("meth.diff" %in% colnames(dmr_details)) {
-      n_hyper <- sum(dmr_details$meth.diff > 0, na.rm = TRUE)
-      n_hypo <- sum(dmr_details$meth.diff < 0, na.rm = TRUE)
+    signed_col <- if ("meth_difference_actual" %in% colnames(dmr_details)) {
+      "meth_difference_actual"
+    } else if ("meth_difference_raw" %in% colnames(dmr_details)) {
+      "meth_difference_raw"
+    } else if ("meth.diff" %in% colnames(dmr_details)) {
+      "meth.diff"
+    } else {
+      NA_character_
+    }
+    if (!is.na(signed_col)) {
+      signed_vals <- suppressWarnings(as.numeric(dmr_details[[signed_col]]))
+      n_hyper <- sum(signed_vals > 0, na.rm = TRUE)
+      n_hypo <- sum(signed_vals < 0, na.rm = TRUE)
+      who <- if ("positive_class" %in% colnames(dmr_details)) {
+        pos_vals <- unique(as.character(dmr_details$positive_class))
+        pos_vals <- pos_vals[!is.na(pos_vals) & nzchar(pos_vals)]
+        if (length(pos_vals) >= 1L) pos_vals[1] else "the positive class"
+      } else {
+        "the positive class"
+      }
 
       md <- c(md, "**DMR Characteristics:**")
-      md <- c(md, sprintf("- Hypermethylated in infection: %d (%.1f%%)", n_hyper, 100 * n_hyper / nrow(dmr_details)))
-      md <- c(md, sprintf("- Hypomethylated in infection: %d (%.1f%%)", n_hypo, 100 * n_hypo / nrow(dmr_details)))
-      md <- c(md, sprintf("- Largest methylation change: %.1f%%", max(abs(dmr_details$meth.diff), na.rm = TRUE)))
+      md <- c(md, sprintf("- Hypermethylated in %s: %d (%.1f%%)", who, n_hyper, 100 * n_hyper / nrow(dmr_details)))
+      md <- c(md, sprintf("- Hypomethylated in %s: %d (%.1f%%)", who, n_hypo, 100 * n_hypo / nrow(dmr_details)))
+      md <- c(md, sprintf("- Largest absolute methylation change: %.1f%%", max(abs(signed_vals), na.rm = TRUE)))
       md <- c(md, "")
 
       md <- c(md, sprintf(
-        "> **Interpretation:** The predominance of hypermethylation (%.0f%%) suggests Aspergillus infection primarily activates DNA methylation machinery rather than causing demethylation. All markers meet stringent statistical criteria with extreme significance.",
-        100 * n_hyper / nrow(dmr_details)
+        "> **Interpretation:** %d of %d markers are higher in %s and %d are lower. The sign is the positive class minus the reference group.",
+        n_hyper, nrow(dmr_details), who, n_hypo
       ))
     }
     md <- c(md, "")
@@ -12947,11 +12607,17 @@ if (opt$generate_markdown) {
   cat("\n")
 }
 
+if (exists("opt") && dir.exists(opt$output_dir)) {
+  if (methylsense_refresh_plots(opt$output_dir, reviewer_dir = opt$output_dir, only = "reviewer")) {
+    cat("[PLOT] Publication figures redrawn with MethylSense_plots.py\n")
+  }
+}
+
 # Finalize logging
 finalize_log()
 
 cat("\n")
 cat("================================================================================\n")
-cat(sprintf("  MethylSense_reviewer.R version %s (%s) completed successfully\n", SCRIPT_VERSION, SCRIPT_DATE))
+cat(sprintf("  MethylSense %s | MethylSense_reviewer.R %s (%s) completed successfully\n", METHYLSENSE_VERSION, SCRIPT_VERSION, SCRIPT_DATE))
 cat("================================================================================\n")
 cat("\n")

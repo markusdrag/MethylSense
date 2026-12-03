@@ -17,25 +17,14 @@
 # - Region size optimisation analysis
 #
 # Author: Markus Hodal Drag
-# Version: 6.0.2
-# Date: 2026-10-01
+# Version: 6.0.9
+# Date: 2026-12-03
 # GitHub: https://github.com/markusdrag/MethylSense
-#
-#   v6.0.2  - New methylation objects are written as .qs2. Existing .qs files
-#             still open when the legacy qs package is installed.
-#   v6.0.1  - FIX: heatmap/ridge group colours no longer collapse to "" for
-#             non-infection labels (e.g. Lean_SGLT2i, Obese) or NA sheet rows.
-#             Added --group_colors (Name=colour or positional). Blank labels
-#             become Unlabelled (Neutral). pheatmap is wrapped so a heatmap
-#             failure does not abort later analyses.
-#             NEW: --species / --species_col subset the sample sheet (combined
-#             SGLT2i + statin workbooks: Minipig vs Minipig_Statin).
-#   v6.0.0  - Public release baseline
 #
 # ================================================================================
 
-SCRIPT_VERSION <- "6.0.2"
-SCRIPT_DATE <- "2026-10-01"
+SCRIPT_VERSION <- "6.0.9"
+SCRIPT_DATE <- "2026-12-03"
 
 # ================================================================================
 # LOAD REQUIRED LIBRARIES
@@ -55,7 +44,6 @@ suppressPackageStartupMessages({
   library(ggrepel)
   library(reshape2)
   library(ggridges)
-  library(hrbrthemes)
 })
 
 # ================================================================================
@@ -80,6 +68,36 @@ if (length(qs_io_hit) == 0L) {
   stop("Cannot find MethylSense_qs_io.R next to this script or in the parent directory.")
 }
 source(normalizePath(qs_io_hit[1]))
+
+ver_candidates <- c(
+  file.path(script_dir_theme, "MethylSense_version.R"),
+  file.path(script_dir_theme, "..", "MethylSense_version.R")
+)
+ver_hit <- ver_candidates[file.exists(ver_candidates)]
+if (length(ver_hit) == 0L) {
+  stop("Cannot find MethylSense_version.R next to this script or in the parent directory.")
+}
+source(normalizePath(ver_hit[1]))
+
+cat("\n")
+cat("================================================================================\n")
+cat(paste0("MethylSense ", METHYLSENSE_VERSION, " (", METHYLSENSE_VERSION_DATE, ")\n"))
+cat(paste0("MethylSense_general_data_overview.R ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")\n"))
+cat("================================================================================\n\n")
+
+is_hyper_direction <- function(x) grepl("^Hypermethylated", as.character(x))
+is_hypo_direction <- function(x) grepl("^Hypomethylated", as.character(x))
+is_any_direction <- function(x) grepl("^Any_group", as.character(x))
+
+volcano_category <- function(q, diff, direction = NULL, q_thr, meth_thr) {
+  category <- rep("Non-significant", length(q))
+  category[!is.na(q) & q < q_thr & diff > meth_thr] <- "Hypermethylated"
+  category[!is.na(q) & q < q_thr & diff < -meth_thr] <- "Hypomethylated"
+  if (!is.null(direction)) {
+    category[is_any_direction(direction) & category == "Hypermethylated"] <- "Any group difference"
+  }
+  category
+}
 
 UNLABELLED_GROUP <- "Unlabelled"
 
@@ -239,6 +257,16 @@ option_list <- list(
     help = "Output plot format(s): png, jpg, jpeg, svg, pdf, or comma-separated list (e.g., 'jpeg,svg') [default: jpeg]",
     metavar = "character"
   ),
+  make_option(c("--plot_style"),
+    type = "character", default = "nature",
+    help = "Figure layout: nature (default), clean, prism, bmj, or minimal",
+    metavar = "character"
+  ),
+  make_option(c("--plot_engine"),
+    type = "character", default = "auto",
+    help = "Figure drawing: auto (Python when matplotlib is available, otherwise R), python, or r [default: auto]",
+    metavar = "character"
+  ),
   make_option(c("--plot_width"),
     type = "numeric", default = 12,
     help = "Plot width in inches [default: 12]",
@@ -286,6 +314,8 @@ option_list <- list(
 
 opt_parser <- OptionParser(option_list = option_list)
 opt <- parse_args(opt_parser)
+set_methylsense_plot_style(opt$plot_style)
+methylsense_configure_plots(script_dir_theme, opt$plot_engine)
 
 # Validate required arguments
 if (is.null(opt$analysis_dir)) {
@@ -470,12 +500,12 @@ for (region_size in region_sizes) {
   # Pattern 3: windows_Xkb format
   dmr_file_pattern_win <- sprintf("ALL_DMRs_complete_dataset_windows_%dkb\\.csv", region_size / 1000)
 
-  dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_bp, full.names = TRUE)
+  dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_bp, full.names = TRUE, recursive = TRUE)
   if (length(dmr_file) == 0) {
-    dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_kb, full.names = TRUE)
+    dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_kb, full.names = TRUE, recursive = TRUE)
   }
   if (length(dmr_file) == 0) {
-    dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_win, full.names = TRUE)
+    dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_win, full.names = TRUE, recursive = TRUE)
   }
 
   # Same for meth files
@@ -483,12 +513,12 @@ for (region_size in region_sizes) {
   meth_file_pattern_kb <- sprintf("united_meth_object_.*_%dkb_.*\\.qs2?$", region_size / 1000)
   meth_file_pattern_win <- sprintf("united_meth_object_windows_%dkb_.*\\.qs2?$", region_size / 1000)
 
-  meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_bp, full.names = TRUE)
+  meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_bp, full.names = TRUE, recursive = TRUE)
   if (length(meth_file) == 0) {
-    meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_kb, full.names = TRUE)
+    meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_kb, full.names = TRUE, recursive = TRUE)
   }
   if (length(meth_file) == 0) {
-    meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_win, full.names = TRUE)
+    meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_win, full.names = TRUE, recursive = TRUE)
   }
 
   if (length(dmr_file) == 0 || length(meth_file) == 0) {
@@ -594,24 +624,24 @@ for (region_size in region_sizes) {
   dmr_file_pattern_kb <- sprintf("ALL_DMRs_complete_dataset_.*_%dkb\\.csv", region_size / 1000)
   dmr_file_pattern_win <- sprintf("ALL_DMRs_complete_dataset_windows_%dkb\\.csv", region_size / 1000)
 
-  dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_bp, full.names = TRUE)
+  dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_bp, full.names = TRUE, recursive = TRUE)
   if (length(dmr_file) == 0) {
-    dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_kb, full.names = TRUE)
+    dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_kb, full.names = TRUE, recursive = TRUE)
   }
   if (length(dmr_file) == 0) {
-    dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_win, full.names = TRUE)
+    dmr_file <- list.files(opt$analysis_dir, pattern = dmr_file_pattern_win, full.names = TRUE, recursive = TRUE)
   }
 
   meth_file_pattern_bp <- sprintf("united_meth_object_.*_%dbp_.*\\.qs2?$", region_size)
   meth_file_pattern_kb <- sprintf("united_meth_object_.*_%dkb_.*\\.qs2?$", region_size / 1000)
   meth_file_pattern_win <- sprintf("united_meth_object_windows_%dkb_.*\\.qs2?$", region_size / 1000)
 
-  meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_bp, full.names = TRUE)
+  meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_bp, full.names = TRUE, recursive = TRUE)
   if (length(meth_file) == 0) {
-    meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_kb, full.names = TRUE)
+    meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_kb, full.names = TRUE, recursive = TRUE)
   }
   if (length(meth_file) == 0) {
-    meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_win, full.names = TRUE)
+    meth_file <- list.files(opt$analysis_dir, pattern = meth_file_pattern_win, full.names = TRUE, recursive = TRUE)
   }
 
   if (length(dmr_file) > 0 && length(meth_file) > 0) {
@@ -626,6 +656,23 @@ for (region_size in region_sizes) {
 }
 
 cat("\n[COMPLETE] Data loading\n")
+
+contrast_label <- NULL
+for (nm in names(all_dmr_data)) {
+  dd <- all_dmr_data[[nm]]
+  if (!all(c("positive_class", "reference_class") %in% names(dd))) next
+  pos <- unique(as.character(dd$positive_class))
+  ref <- unique(as.character(dd$reference_class))
+  pos <- pos[!is.na(pos) & nzchar(pos)]
+  ref <- ref[!is.na(ref) & nzchar(ref)]
+  if (length(pos) == 1L && length(ref) == 1L && !identical(pos, ref)) {
+    contrast_label <- paste(pos, "minus", ref)
+    break
+  }
+}
+if (!is.null(contrast_label)) {
+  cat(sprintf("Signed difference in the DMR tables: %s\n", contrast_label))
+}
 
 # Continue in next message due to length...
 
@@ -644,9 +691,10 @@ for (region_size in names(all_dmr_data)) {
 
   # Prepare volcano data
   dmr_data$neg_log10_qvalue <- -log10(dmr_data$qvalue)
-  dmr_data$Category <- "Non-significant"
-  dmr_data$Category[dmr_data$qvalue < opt$volcano_q_threshold & dmr_data$meth_difference > opt$volcano_meth_threshold] <- "Hypermethylated"
-  dmr_data$Category[dmr_data$qvalue < opt$volcano_q_threshold & dmr_data$meth_difference < -opt$volcano_meth_threshold] <- "Hypomethylated"
+  dmr_data$Category <- volcano_category(
+    dmr_data$qvalue, dmr_data$meth_difference, dmr_data$direction,
+    opt$volcano_q_threshold, opt$volcano_meth_threshold
+  )
 
   # Count by quadrant
   volcano_stats_list[[region_size]] <- data.frame(
@@ -654,6 +702,7 @@ for (region_size in names(all_dmr_data)) {
     Total_Regions = nrow(dmr_data),
     Significant_Hypermethylated = sum(dmr_data$Category == "Hypermethylated"),
     Significant_Hypomethylated = sum(dmr_data$Category == "Hypomethylated"),
+    Significant_Any_Group = sum(dmr_data$Category == "Any group difference"),
     Non_Significant = sum(dmr_data$Category == "Non-significant")
   )
 }
@@ -667,9 +716,10 @@ cat(sprintf("[OK] Saved: %s\n\n", file.path(stats_dir, "volcano_plot_stats.csv")
 all_volcano_data <- do.call(rbind, lapply(names(all_dmr_data), function(region_size) {
   dmr_data <- all_dmr_data[[region_size]]
   dmr_data$neg_log10_qvalue <- -log10(dmr_data$qvalue)
-  dmr_data$Category <- "Non-significant"
-  dmr_data$Category[dmr_data$qvalue < opt$volcano_q_threshold & dmr_data$meth_difference > opt$volcano_meth_threshold] <- "Hypermethylated"
-  dmr_data$Category[dmr_data$qvalue < opt$volcano_q_threshold & dmr_data$meth_difference < -opt$volcano_meth_threshold] <- "Hypomethylated"
+  dmr_data$Category <- volcano_category(
+    dmr_data$qvalue, dmr_data$meth_difference, dmr_data$direction,
+    opt$volcano_q_threshold, opt$volcano_meth_threshold
+  )
   dmr_data$Region_Size_Label <- sprintf("%d KB", as.numeric(region_size) / 1000)
   dmr_data
 }))
@@ -678,7 +728,7 @@ all_volcano_data <- do.call(rbind, lapply(names(all_dmr_data), function(region_s
 all_volcano_data$Region_Size_Label <- order_region_sizes(all_volcano_data$Region_Size_Label)
 
 all_volcano_data$Category <- factor(all_volcano_data$Category,
-  levels = c("Hypomethylated", "Non-significant", "Hypermethylated")
+  levels = c("Hypomethylated", "Non-significant", "Hypermethylated", "Any group difference")
 )
 
 # Label top N SIGNIFICANT DMRs per region only, using rank_by_qvalue column
@@ -704,12 +754,21 @@ p2 <- ggplot(all_volcano_data, aes(x = meth_difference, y = neg_log10_qvalue, co
   geom_vline(xintercept = opt$volcano_meth_threshold, linetype = "dashed", color = "black", size = 0.5) +
   geom_vline(xintercept = -opt$volcano_meth_threshold, linetype = "dashed", color = "black", size = 0.5) +
   geom_text_repel(aes(label = Label), size = 2.5, max.overlaps = 15, box.padding = 0.5) +
-  scale_color_manual(values = c("Hypomethylated" = "#1F78B4", "Non-significant" = "gray60", "Hypermethylated" = "#E31A1C")) +
+  scale_color_manual(values = c(
+    "Hypomethylated" = "#1F78B4",
+    "Non-significant" = "gray60",
+    "Hypermethylated" = "#E31A1C",
+    "Any group difference" = "#6A3D9A"
+  )) +
   facet_wrap(~Region_Size_Label, scales = "free", ncol = 3) +
   labs(
     title = "Methylation difference vs significance",
-    subtitle = sprintf("Thresholds: |Δβ| > %d%%, FDR < %.2f", opt$volcano_meth_threshold, opt$volcano_q_threshold),
-    x = "Methylation difference (%)",
+    subtitle = sprintf(
+      "%sThresholds: |Δβ| > %d%%, FDR < %.2f",
+      if (!is.null(contrast_label)) paste0(contrast_label, ". ") else "",
+      opt$volcano_meth_threshold, opt$volcano_q_threshold
+    ),
+    x = if (!is.null(contrast_label)) paste("Methylation difference (%),", contrast_label) else "Methylation difference (%)",
     y = "-log10(FDR)",
     colour = "DMR category"
   ) +
@@ -762,12 +821,17 @@ for (region_size in names(all_meth_objects)) {
   coverage_cols <- grep("^coverage", colnames(meth_data), value = TRUE)
   mean_coverage <- rowMeans(meth_data[, coverage_cols], na.rm = TRUE)
 
-  # Separate DMRs vs non-DMRs
-  dmr_ids <- dmr_data$DMR_ID[dmr_data$passes_current_qvalue_threshold]
-
-  # Since methylKit object doesn't have DMR_ID directly, we'll use all regions as proxy
-  # In a real scenario, you'd need to match by coordinates
-  is_dmr <- seq_len(nrow(meth_obj)) <= length(dmr_ids) # Simplified - adjust if needed
+  # Separate DMRs vs non-DMRs by exact genomic coordinates (chr, start, end)
+  dmr_sig <- dmr_data[!is.na(dmr_data$passes_current_qvalue_threshold) &
+    dmr_data$passes_current_qvalue_threshold, , drop = FALSE]
+  dmr_chr_col <- if ("scaffold" %in% colnames(dmr_sig)) "scaffold" else "chr"
+  meth_keys <- paste(as.character(meth_data$chr), as.integer(meth_data$start), as.integer(meth_data$end), sep = ":")
+  dmr_keys <- if (nrow(dmr_sig) > 0 && dmr_chr_col %in% colnames(dmr_sig)) {
+    paste(as.character(dmr_sig[[dmr_chr_col]]), as.integer(dmr_sig$start), as.integer(dmr_sig$end), sep = ":")
+  } else {
+    character(0)
+  }
+  is_dmr <- meth_keys %in% dmr_keys
 
   coverage_dmr <- mean_coverage[is_dmr]
   coverage_non_dmr <- mean_coverage[!is_dmr]
@@ -925,24 +989,24 @@ for (region_size in names(all_dmr_data)) {
     Region_Size_bp = as.numeric(region_size),
     Direction = c("Hypermethylated", "Hypomethylated"),
     N_DMRs = c(
-      sum(dmr_data_sig$direction == "Hypermethylated"),
-      sum(dmr_data_sig$direction == "Hypomethylated")
+      sum(is_hyper_direction(dmr_data_sig$direction)),
+      sum(is_hypo_direction(dmr_data_sig$direction))
     ),
     Mean_Effect = c(
-      mean(dmr_data_sig$meth_difference[dmr_data_sig$direction == "Hypermethylated"], na.rm = TRUE),
-      mean(dmr_data_sig$meth_difference[dmr_data_sig$direction == "Hypomethylated"], na.rm = TRUE)
+      mean(dmr_data_sig$meth_difference[is_hyper_direction(dmr_data_sig$direction)], na.rm = TRUE),
+      mean(dmr_data_sig$meth_difference[is_hypo_direction(dmr_data_sig$direction)], na.rm = TRUE)
     ),
     Median_Effect = c(
-      median(dmr_data_sig$meth_difference[dmr_data_sig$direction == "Hypermethylated"], na.rm = TRUE),
-      median(dmr_data_sig$meth_difference[dmr_data_sig$direction == "Hypomethylated"], na.rm = TRUE)
+      median(dmr_data_sig$meth_difference[is_hyper_direction(dmr_data_sig$direction)], na.rm = TRUE),
+      median(dmr_data_sig$meth_difference[is_hypo_direction(dmr_data_sig$direction)], na.rm = TRUE)
     ),
     Min_Effect = c(
-      min(dmr_data_sig$meth_difference[dmr_data_sig$direction == "Hypermethylated"], na.rm = TRUE),
-      min(dmr_data_sig$meth_difference[dmr_data_sig$direction == "Hypomethylated"], na.rm = TRUE)
+      min(dmr_data_sig$meth_difference[is_hyper_direction(dmr_data_sig$direction)], na.rm = TRUE),
+      min(dmr_data_sig$meth_difference[is_hypo_direction(dmr_data_sig$direction)], na.rm = TRUE)
     ),
     Max_Effect = c(
-      max(dmr_data_sig$meth_difference[dmr_data_sig$direction == "Hypermethylated"], na.rm = TRUE),
-      max(dmr_data_sig$meth_difference[dmr_data_sig$direction == "Hypomethylated"], na.rm = TRUE)
+      max(dmr_data_sig$meth_difference[is_hyper_direction(dmr_data_sig$direction)], na.rm = TRUE),
+      max(dmr_data_sig$meth_difference[is_hypo_direction(dmr_data_sig$direction)], na.rm = TRUE)
     )
   )
 }
@@ -1045,10 +1109,31 @@ for (region_size in names(all_meth_objects)) {
     }
   }
 
-  # Take first N rows corresponding to top DMRs
-  top_dmr_indices <- seq_len(min(opt$heatmap_top_n, nrow(meth_obj)))
-  heatmap_matrix <- meth_percent_matrix[top_dmr_indices, ]
-  rownames(heatmap_matrix) <- paste0("DMR_", top_dmr_indices)
+  # Match the ranked DMRs to windows. The first rows of the methylation
+  # object are the first genomic windows, not the lowest q-values.
+  dmr_chr_col <- if ("scaffold" %in% colnames(top_dmrs)) "scaffold" else "chr"
+  if (!all(c(dmr_chr_col, "start", "end") %in% colnames(top_dmrs))) {
+    cat(sprintf("  [WARN] DMR table for %s bp has no coordinates. Skipping heatmap.\n", region_size))
+    next
+  }
+  meth_keys <- paste(as.character(meth_data$chr), as.integer(meth_data$start), as.integer(meth_data$end), sep = ":")
+  dmr_keys <- paste(as.character(top_dmrs[[dmr_chr_col]]), as.integer(top_dmrs$start), as.integer(top_dmrs$end), sep = ":")
+  top_dmr_indices <- match(dmr_keys, meth_keys)
+  kept <- !is.na(top_dmr_indices)
+  if (!any(kept)) {
+    cat(sprintf("  [WARN] None of the top DMRs matched a window for %s bp. Skipping heatmap.\n", region_size))
+    next
+  }
+  if (any(!kept)) {
+    cat(sprintf("  [WARN] %d top DMRs had no matching window for %s bp.\n", sum(!kept), region_size))
+  }
+  top_dmr_indices <- top_dmr_indices[kept]
+  heatmap_matrix <- meth_percent_matrix[top_dmr_indices, , drop = FALSE]
+  rownames(heatmap_matrix) <- paste0(
+    as.character(top_dmrs[[dmr_chr_col]][kept]), ":",
+    as.integer(top_dmrs$start[kept]), "-",
+    as.integer(top_dmrs$end[kept])
+  )
   colnames(heatmap_matrix) <- paste0("Sample_", seq_len(ncol(heatmap_matrix)))
 
   # Build annotation by looking up each methylKit sample.id in the sample sheet
@@ -1175,23 +1260,26 @@ for (i in seq_len(nrow(dmr_counts_df))) {
 # Add direction summary (using 1KB as example)
 if ("1000" %in% names(all_dmr_data)) {
   dmr_1kb <- all_dmr_data[["1000"]][all_dmr_data[["1000"]]$passes_current_qvalue_threshold, ]
-  n_hyper <- sum(dmr_1kb$direction == "Hypermethylated")
-  n_hypo <- sum(dmr_1kb$direction == "Hypomethylated")
+  n_hyper <- sum(is_hyper_direction(dmr_1kb$direction))
+  n_hypo <- sum(is_hypo_direction(dmr_1kb$direction))
   pct_hyper <- (n_hyper / nrow(dmr_1kb)) * 100
+  n_any <- sum(is_any_direction(dmr_1kb$direction))
+  pct_hypo <- if (n_any > 0) (n_hypo / max(nrow(dmr_1kb), 1)) * 100 else (100 - pct_hyper)
+  pct_any <- if (nrow(dmr_1kb) > 0) (n_any / nrow(dmr_1kb)) * 100 else 0
 
   # Calculate mean and variance measures for hypermethylated
-  mean_hyper <- mean(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], na.rm = TRUE)
-  sd_hyper <- sd(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], na.rm = TRUE)
-  median_hyper <- median(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], na.rm = TRUE)
-  q1_hyper <- quantile(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], 0.25, na.rm = TRUE)
-  q3_hyper <- quantile(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], 0.75, na.rm = TRUE)
+  mean_hyper <- mean(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], na.rm = TRUE)
+  sd_hyper <- sd(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], na.rm = TRUE)
+  median_hyper <- median(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], na.rm = TRUE)
+  q1_hyper <- quantile(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], 0.25, na.rm = TRUE)
+  q3_hyper <- quantile(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], 0.75, na.rm = TRUE)
 
   # Calculate mean and variance measures for hypomethylated
-  mean_hypo <- mean(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], na.rm = TRUE)
-  sd_hypo <- sd(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], na.rm = TRUE)
-  median_hypo <- median(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], na.rm = TRUE)
-  q1_hypo <- quantile(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], 0.25, na.rm = TRUE)
-  q3_hypo <- quantile(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], 0.75, na.rm = TRUE)
+  mean_hypo <- mean(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], na.rm = TRUE)
+  sd_hypo <- sd(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], na.rm = TRUE)
+  median_hypo <- median(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], na.rm = TRUE)
+  q1_hypo <- quantile(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], 0.25, na.rm = TRUE)
+  q3_hypo <- quantile(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], 0.75, na.rm = TRUE)
 
   summary_text <- c(
     summary_text,
@@ -1201,11 +1289,12 @@ if ("1000" %in% names(all_dmr_data)) {
       "  Effect size: mean Δβ = +%.2f%% (SD = %.2f%%), median = +%.2f%% (IQR: %.2f%% to %.2f%%)",
       mean_hyper, sd_hyper, median_hyper, q1_hyper, q3_hyper
     ),
-    sprintf("- Hypomethylated DMRs: %d (%.1f%%)", n_hypo, 100 - pct_hyper),
+    sprintf("- Hypomethylated DMRs: %d (%.1f%%)", n_hypo, pct_hypo),
     sprintf(
       "  Effect size: mean Δβ = %.2f%% (SD = %.2f%%), median = %.2f%% (IQR: %.2f%% to %.2f%%)",
       mean_hypo, sd_hypo, median_hypo, q1_hypo, q3_hypo
     ),
+    if (n_any > 0) sprintf("- Any-group DMRs: %d (%.1f%%). The difference is the spread across groups.", n_any, pct_any) else NULL,
     ""
   )
 }
@@ -1379,21 +1468,24 @@ markdown_lines <- c(
 
 if ("1000" %in% names(all_dmr_data)) {
   dmr_1kb <- all_dmr_data[["1000"]][all_dmr_data[["1000"]]$passes_current_qvalue_threshold, ]
-  n_hyper <- sum(dmr_1kb$direction == "Hypermethylated")
-  n_hypo <- sum(dmr_1kb$direction == "Hypomethylated")
+  n_hyper <- sum(is_hyper_direction(dmr_1kb$direction))
+  n_hypo <- sum(is_hypo_direction(dmr_1kb$direction))
   pct_hyper <- (n_hyper / nrow(dmr_1kb)) * 100
+  n_any <- sum(is_any_direction(dmr_1kb$direction))
+  pct_hypo <- if (n_any > 0) (n_hypo / max(nrow(dmr_1kb), 1)) * 100 else (100 - pct_hyper)
+  pct_any <- if (nrow(dmr_1kb) > 0) (n_any / nrow(dmr_1kb)) * 100 else 0
 
-  mean_hyper <- mean(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], na.rm = TRUE)
-  sd_hyper <- sd(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], na.rm = TRUE)
-  median_hyper <- median(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], na.rm = TRUE)
-  q1_hyper <- quantile(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], 0.25, na.rm = TRUE)
-  q3_hyper <- quantile(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypermethylated"], 0.75, na.rm = TRUE)
+  mean_hyper <- mean(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], na.rm = TRUE)
+  sd_hyper <- sd(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], na.rm = TRUE)
+  median_hyper <- median(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], na.rm = TRUE)
+  q1_hyper <- quantile(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], 0.25, na.rm = TRUE)
+  q3_hyper <- quantile(dmr_1kb$meth_difference[is_hyper_direction(dmr_1kb$direction)], 0.75, na.rm = TRUE)
 
-  mean_hypo <- mean(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], na.rm = TRUE)
-  sd_hypo <- sd(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], na.rm = TRUE)
-  median_hypo <- median(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], na.rm = TRUE)
-  q1_hypo <- quantile(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], 0.25, na.rm = TRUE)
-  q3_hypo <- quantile(dmr_1kb$meth_difference[dmr_1kb$direction == "Hypomethylated"], 0.75, na.rm = TRUE)
+  mean_hypo <- mean(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], na.rm = TRUE)
+  sd_hypo <- sd(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], na.rm = TRUE)
+  median_hypo <- median(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], na.rm = TRUE)
+  q1_hypo <- quantile(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], 0.25, na.rm = TRUE)
+  q3_hypo <- quantile(dmr_1kb$meth_difference[is_hypo_direction(dmr_1kb$direction)], 0.75, na.rm = TRUE)
 
   markdown_lines <- c(
     markdown_lines,
@@ -1401,9 +1493,10 @@ if ("1000" %in% names(all_dmr_data)) {
     sprintf("- Mean effect size: **Δβ = +%.2f%%** (SD = %.2f%%)", mean_hyper, sd_hyper),
     sprintf("- Median effect size: **Δβ = +%.2f%%** (IQR: %.2f%% to %.2f%%)", median_hyper, q1_hyper, q3_hyper),
     "",
-    sprintf("**Hypomethylated DMRs:** %d (%.1f%%)", n_hypo, 100 - pct_hyper),
+    sprintf("**Hypomethylated DMRs:** %d (%.1f%%)", n_hypo, pct_hypo),
     sprintf("- Mean effect size: **Δβ = %.2f%%** (SD = %.2f%%)", mean_hypo, sd_hypo),
     sprintf("- Median effect size: **Δβ = %.2f%%** (IQR: %.2f%% to %.2f%%)", median_hypo, q1_hypo, q3_hypo),
+    if (n_any > 0) sprintf("**Any-group DMRs:** %d (%.1f%%). The difference is the spread across groups.", n_any, pct_any) else NULL,
     ""
   )
 }
@@ -1906,5 +1999,11 @@ if (opt$generate_pdf) {
     cat("[WARNING] pandoc not found. PDF generation requires pandoc.\n")
     cat("[INFO] Install pandoc: https://pandoc.org/installing.html\n")
     cat("[INFO] Markdown report is available at: %s\n", markdown_path)
+  }
+}
+
+if (dir.exists(opt$analysis_dir)) {
+  if (methylsense_refresh_plots(opt$analysis_dir, overview_dir = opt$output_dir, only = "overview")) {
+    cat("[PLOT] Volcano redrawn with MethylSense_plots.py\n")
   }
 }

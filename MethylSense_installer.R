@@ -13,9 +13,30 @@
 # Estimated Runtime: 15-45 minutes (depending on system and existing packages)
 # ================================================================================
 
+cmd_args_ver <- commandArgs(trailingOnly = FALSE)
+file_arg_ver <- grep("^--file=", cmd_args_ver, value = TRUE)
+script_dir_ver <- if (length(file_arg_ver)) {
+  script_path_ver <- gsub("~+~", " ", sub("^--file=", "", file_arg_ver[1]), fixed = TRUE)
+  dirname(normalizePath(script_path_ver, mustWork = FALSE))
+} else {
+  getwd()
+}
+ver_candidates <- c(
+  file.path(script_dir_ver, "MethylSense_version.R"),
+  file.path(script_dir_ver, "..", "MethylSense_version.R")
+)
+ver_hit <- ver_candidates[file.exists(ver_candidates)]
+if (length(ver_hit) == 0L) {
+  stop("Cannot find MethylSense_version.R next to this script or in the parent directory.")
+}
+source(normalizePath(ver_hit[1]))
+
+SCRIPT_VERSION <- "6.0.2"
+SCRIPT_DATE <- "2026-10-01"
+
 cat("\n")
 cat("================================================================================\n")
-cat("  METHYLSENSE COMPLETE PACKAGE INSTALLER v6.0.2\n")
+cat(paste0("  METHYLSENSE ", METHYLSENSE_VERSION, "  |  INSTALLER ", SCRIPT_VERSION, "\n"))
 cat("================================================================================\n")
 cat("\n")
 cat("This script will install all required R packages for:\n")
@@ -76,7 +97,6 @@ eval_packages <- c(
 # Visualization packages
 viz_packages <- c(
   "ggplot2", # Publication-quality plots
-  "hrbrthemes", # MethylSense default plot theme (theme_ipsum / Arial)
   "pheatmap", # Heatmaps
   "RColorBrewer", # Color palettes
   "viridis", # Colorblind-friendly palettes

@@ -50,6 +50,7 @@ Rscript MethylSense_analysis.R \
   --models rf,svm,xgboost \
   --group_names Control,Suspected,Infected \
   --positive_class Infected \
+  --reference_class Control \
   --cv_repeats 5
 
 # 3. Evaluate models

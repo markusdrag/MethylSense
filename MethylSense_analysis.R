@@ -5,8 +5,8 @@
 # ================================================================================
 #
 # Script Name: MethylSense_analysis.R
-# Version: 6.0.2 (Public Release)
-# Date: 2026-10-01
+# Version: 6.3.5
+# Date: 2026-12-03
 # GitHub: https://github.com/markusdrag/MethylSense
 # Authors: Markus Hodal Drag, Christina Hvilsom, Louise Ladefoged Poulsen,
 #          Henrik Elvang Jensen, Stamatios Alan Tahas, Christoph Leineweber,
@@ -14,16 +14,15 @@
 #
 # Description:
 #   MethylSense is a comprehensive pipeline for detecting differentially
-#   methylated regions (DMRs) from Nanopore whole-genome bisulfite sequencing
-#   data and building machine learning classifiers to distinguish between
-#   treatment groups. Originally developed for high-accuracy diagnostics of
+#   methylated regions (DMRs) from Nanopore methylation counts and building
+#   machine learning classifiers to distinguish between treatment groups. Originally developed for high-accuracy diagnostics of
 #   avian Aspergillus fumigatus infection using host cell-free DNA methylation.
 #
 # Key Features:
 #   - User-provided BED files for genomic window analysis
 #   - Ten machine learning algorithms (RF, SVM, glmnet, nnet, kNN, LDA, NB, etc.)
 #   - Cross-validation with 95% confidence intervals
-#   - Nested cross-validation for unbiased performance estimation
+#   - Nested cross-validation retunes the model inside each training set
 #   - Predefined train/test splits for reproducibility
 #   - Comprehensive visualization suite
 #   - Caching system for faster re-runs
@@ -44,176 +43,68 @@
 # License: Academic Free License 3.0 (AFL-3.0)
 # ================================================================================
 
-# ================================================================================
-# VERSION HISTORY
-# ================================================================================
-# v6.0.2 (2026-10-01) - QS2 SERIALIZATION
-#   UPDATED: New methylation objects are written as .qs2
-#   UPDATED: Existing .qs files still open when the legacy qs package is installed
-#
-# v5.7.1 (2026-05-01) - CITATION UPDATE & OUTPUT_DIR FIX
-#   UPDATED: Citation updated from bioRxiv preprint to official JCM publication
-#   CITATION: Drag MH et al. J Clin Microbiol 0:e01054-25
-#
-# v5.7.0 (2026-03-23) - THEME OVERHAUL & UK ENGLISH
-#   UPDATED: New hrbrthemes-based theme_methylsense() for publication-ready plots
-#   UPDATED: All plot text converted to sentence case (no more Title Case)
-#   UPDATED: All user-facing text converted to UK English
-#   UPDATED: Shared theme sourced from MethylSense_theme.R
-#
-# v5.6.4 (2026-01-30) - ROC PLOT FIX
-#   FIXED: ROC curves now generate successfully during cross-validation
-#   FIXED: Replaced theme_methylsense() with theme_minimal() in both binary and multiclass ROC plots
-#   FIXED: Replaced METHYLSENSE_COLORS references with standard R color palette in ROC plotting
-#   RESOLVED: "argument 'observed' is missing" error traced to theme_methylsense() function
-#
-# v5.6.3 (2026-01-30) - CPG PLOT GTF ANNOTATION FIX
-#   FIXED: CpG methylation plots with GTF annotations now generate successfully
-#   FIXED: Replaced theme_methylsense() with explicit theme_minimal() in generate_cpg_barplot()
-#   FIXED: Restored original dplyr::coalesce() structure in create_gene_track_plot()
-#   FIXED: Forced evaluation of group_names_ordered in plot_roc_curves() to prevent lazy evaluation issues
-#
-# v5.6.2 (2026-01-29) - CPG PLOT ERROR HANDLING & MANHATTAN PLOT IMPROVEMENT
-#   FIXED: Added per-DMR error handling in CpG methylation plot generation loop
-#   IMPROVED: Individual DMR plot failures now log detailed error information and continue processing remaining DMRs
-#   IMPROVED: Enhanced error tracking with call stack and error class reporting
-#   CHANGED: CpG Manhattan plot now uses absolute methylation difference instead of p-values
-#   CHANGED: Reference lines at 10% and 20% methylation difference (instead of p-value thresholds)
-#
-# v5.6.1 (2026-01-28) - ERROR REPORTING & OUTPUT FIXES
-#   FIXED: Improved error handling in generate_cpg_report() with conditionMessage()
-#   FIXED: Enhanced error reporting with full error details and console flushing
-#   FIXED: Suppressed "Picking joint bandwidth" messages from ggridges plots
-#   FIXED: Output directory auto-naming - removed debug flag that prevented parameter/timestamp suffix
-#   IMPROVED: Better error diagnostics for CpG report generation failures
-#   IMPROVED: Added output directory validation and detailed logging
-#
-# v5.4.1 (2026-01-04) - PLOT IMPROVEMENTS (PUBLIC RELEASE)
-#   ADDED: Mean [95% CI] annotations to nested CV fold performance plots
-#   ADDED: White background (bg='white') for all plot outputs (PNG, JPEG, SVG)
-#   FIXED: Multi-group CpG report generation (2+ groups now supported dynamically)
-#   UPDATED: Example GTF file with genes overlapping actual DMR positions
-#
-# v5.2.0 (2025-12-27) - CPG-LEVEL REPORT FEATURE (PUBLIC RELEASE)
-#   ADDED: New flag --cpg_report to generate per-CpG statistics for DMRs
-#   ADDED: TSV output with methylation, effect size, Cohen's d, p-value, AUC per CpG
-#   ADDED: Manhattan-style plot showing CpG significance genome-wide
-#   ADDED: Lollipop plots for individual DMR visualization (top N, default 20)
-#   ADDED: Inter-CpG distance calculation for PCR primer design
-#   NOTE: Memory intensive - recommended for HPC clusters only
-#
-# v5.1.0 (2025-11-27) - PR-AUC BUG FIX (PUBLIC RELEASE)
-#   FIXED: PR-AUC now correctly saved in analysis_summary.csv for multi-class designs
-#   FIXED: Added pr_auc = 0 to error handler to prevent undefined variable errors
-#   FIXED: Added pr_auc column to initial results_summary dataframe
-#   IMPROVED: Multi-class PR-AUC values now consistently appear in all summary outputs
-#
-# v5.0.0 (2025-11-25) - AUTOMATED ANALYSIS REPORTS (PUBLIC RELEASE)
-#   ADDED: generate_final_analysis_report() function for automated report generation
-#   ADDED: Markdown and HTML analysis reports generated at pipeline completion
-#   ADDED: Composite scoring system (40% sensitivity + 40% specificity + 20% accuracy)
-#   ADDED: Best model recommendation based on nested CV metrics
-#   ADDED: Top 10 models table with confidence intervals
-#   IMPROVED: Professional UK English formatting in reports
-#   IMPROVED: Complete model comparison with technical details
-#
-# v4.9.0 (2025-11-25) - OPEN-SOURCE RELEASE
-#   NEW: Open-source release with traditional BED file analysis
-#   NOTE: Users must provide their own BED files for genomic window analysis
-#
-# v4.8.0 (2025-11-21) - FINAL FRIDAY EDITION
-#   ADDED: PR curve visualization plots (binary and multi-class)
-#   ADDED: plot_pr_curves() function with publication-quality formatting
-#   ADDED: PR curve plots saved in multiple formats (png, pdf, svg, tiff)
-#   IMPROVED: PR curves match ROC curve styling for consistency
-#   IMPROVED: Multi-class PR curves with per-class legends and mean PR-AUC
-#
-# v4.7.0 (2025-11-21) - FRIDAY EDITION
-#   FIXED: Critical sample name matching bug causing NA in treatment groups
-#   FIXED: Positional indexing replaced with sample ID-based matching
-#   ADDED: PR-AUC (Precision-Recall AUC) metric calculation for all models
-#   ADDED: PR_AUC column in metrics.csv output
-#   ADDED: PR_AUC statistics in summary CSV with mean and 95% CI
-#   IMPROVED: Sample matching now uses getSampleID() from methylKit object
-#   IMPROVED: Comprehensive sample matching diagnostics in logs
-#
-# v4.6.0 (2025-11-21)
-#   FIXED: Group methylation summary returning NA for +2 group designs
-#   FIXED: Heatmap annotation showing NA for +2 group designs
-#   FIXED: Robust group name matching using as.character() conversion
-#   ADDED: PRROC library for Precision-Recall curve computation
-#   ADDED: Comprehensive debugging output for group matching diagnostics
-#   IMPROVED: Placeholder entries for groups with no samples (prevents NA propagation)
-#
-# v4.5.0 (2025-11-21)
-#   FIXED: Caret parallel processing limited by hardcoded 3-fold CV
-#   ADDED: SLURM environment detection (SLURM_CPUS_PER_TASK, SLURM_JOB_CPUS_PER_NODE)
-#   ADDED: Adaptive CV fold calculation based on available cores (5-10 folds)
-#   IMPROVED: All trainControl instances now use adaptive cv_folds parameter
-#   IMPROVED: Full CPU utilisation on SLURM clusters (8 cores = 8 parallel CV folds)
-#   IMPROVED: Intelligent core allocation respects both --cores and SLURM limits
-#
-# v4.4.0 (2025-11-21)
-#   FIXED: Parallel processing completely non-functional in v4.3.0
-#   ADDED: doParallel and foreach libraries for proper parallel backend
-#   ADDED: Parallel backend registration with makeCluster/registerDoParallel
-#   FIXED: All allowParallel flags now conditional on --reproducible flag
-#   ADDED: Proper cluster cleanup with stopCluster at script termination
-#   ADDED: RAM usage warning for high core counts (>4 cores)
-#   IMPROVED: 4-6x performance improvement in model training with parallel processing
-#   IMPROVED: CPU utilisation now properly scales with --cores parameter
-#
-# v4.3.0 (2025-11-20)
-#   FIXED: Methylation heatmap blank/white boxes in unsupervised clustering annotation
-#   FIXED: Group methylation summary barplot missing groups in multi-group designs
-#   IMPROVED: Consistent use of group_names_ordered variable throughout plotting functions
-#   IMPROVED: Removed redundant group_names definition causing color mismatch in heatmap
-#
-# v4.2.0 (2025-11-17)
-#   FIXED: DMR details duplication bug in 3-group designs
-#   FIXED: negative_class vector handling - now properly collapses multiple classes
-#   FIXED: neg_samples filtering to use %in% operator for multi-class support
-#   IMPROVED: DMR details output now shows all negative classes in single row
-#
-# v4.1.0 (2025-11-14)
-#   NEW: Sex chromosome exclusion flag (--exclude_sex_chroms)
-#   NEW: Ability to exclude X, Y, Z, and W chromosomes from marker discovery
-#   SAFETY: Prevents sex-linked markers in diagnostic panels
-#   IMPROVED: Enhanced chromosome filtering with safety warnings
-#
-# v4.0.0 (2025-10-10) - MAJOR RELEASE
-#   NEW: True nested cross-validation implementation (--nested_cv)
-#   NEW: 95% confidence intervals for all CV metrics (AUC, sensitivity, specificity)
-#   NEW: Complete train/test dataset export for validation
-#   NEW: Cross-validation summary with publication-ready statistics
-#   IMPROVED: Clean progress bars with ASCII characters
-#   IMPROVED: Suppressed model training output for cleaner logs
-#   IMPROVED: Fixed train/test split to prevent data leakage
-#   IMPROVED: Enhanced plotting functions with better error handling
-#   FIXED: Heatmap and bar plot generation
-#   FIXED: Group methylation summary calculations
-#
-# v3.3.0 (2025-10-09)
-#   NEW: Cross-validation repeats (--cv_repeats)
-#   NEW: Organized output directory structure
-#   NEW: Precomputed data caching system
-#
-# v3.2.0 (2025-10-08)
-#   NEW: Predefined train/test splits from Excel
-#   NEW: Treatment group mapping and filtering
-#
-# v3.1.0 (2025-10-07)
-#   NEW: Multiple window sizes support
-#   NEW: Region-specific caching
-#
-# v3.0.0 (2025-10-06)
-#   Initial production release
-#
-# ================================================================================
+# Script version for logging. The package version lives in MethylSense_version.R.
+SCRIPT_VERSION <- "6.3.5"
+SCRIPT_DATE <- "2026-12-03"
 
-# Script version for logging
-SCRIPT_VERSION <- "6.0.2"
-SCRIPT_DATE <- "2026-10-01"
+cmd_args_ver <- commandArgs(trailingOnly = FALSE)
+file_arg_ver <- grep("^--file=", cmd_args_ver, value = TRUE)
+script_dir_ver <- if (length(file_arg_ver)) {
+  script_path_ver <- gsub("~+~", " ", sub("^--file=", "", file_arg_ver[1]), fixed = TRUE)
+  dirname(normalizePath(script_path_ver, mustWork = FALSE))
+} else {
+  getwd()
+}
+ver_candidates <- c(
+  file.path(script_dir_ver, "MethylSense_version.R"),
+  file.path(script_dir_ver, "..", "MethylSense_version.R")
+)
+ver_hit <- ver_candidates[file.exists(ver_candidates)]
+if (length(ver_hit) == 0L) {
+  stop("Cannot find MethylSense_version.R next to this script or in the parent directory.")
+}
+source(normalizePath(ver_hit[1]))
+
+# Early status goes to stderr so HPC log files show progress even when stdout is
+# fully buffered (common with batch redirects). The LC_* lines are also stderr,
+# which is why a silent stdout load looked "stuck" on those warnings.
+# After console_mute_start(), sink(type="message") captures stderr(), so boot
+# lines must use a direct /dev/stderr (or /dev/tty) connection instead.
+boot_err_con <- NULL
+boot_msg <- function(...) {
+  text <- gsub("[\r\n]+", " ", paste0(...))
+  # Once the Settings box is on screen, stage text belongs on its status line.
+  # This does not wait for the output mute. If the mute never starts, the old
+  # path kept printing these lines on the error stream, outside the box.
+  in_box <- exists("console_live") && isTRUE(console_live) &&
+    exists("console_status_set", mode = "function") &&
+    (!exists("opt") || (!isTRUE(opt$verbose) && !isTRUE(opt$debug) && !isTRUE(opt$quiet)))
+  if (isTRUE(in_box)) {
+    if (exists("log_msg", mode = "function") && exists("log_file_path") && !is.null(log_file_path)) {
+      try(log_msg(paste("[STAGE]", text)), silent = TRUE)
+    }
+    status <- sub("^[0-9]{2}:[0-9]{2}:[0-9]{2}[[:space:]]+", "", text)
+    console_status_set(trimws(status), paint = TRUE)
+    return(invisible(NULL))
+  }
+  if (is.null(boot_err_con) || !isOpen(boot_err_con)) {
+    boot_err_con <<- tryCatch(
+      file("/dev/stderr", open = "a", raw = TRUE),
+      error = function(e) {
+        tryCatch(file("/dev/tty", open = "w", raw = TRUE), error = function(e2) stderr())
+      }
+    )
+  }
+  cat(text, "\n", file = boot_err_con, sep = "")
+  flush(boot_err_con)
+  invisible(NULL)
+}
+boot_msg(
+  format(Sys.time(), "%H:%M:%S"),
+  "  MethylSense ", METHYLSENSE_VERSION,
+  " | analysis ", SCRIPT_VERSION,
+  ": script started (printing splash, then loading packages)"
+)
 
 cat("\n")
 cat("================================================================================\n")
@@ -227,7 +118,8 @@ cat("                                                                           
 cat("================================================================================\n")
 cat("    High-Accuracy Epigenetic Diagnostics via Nanopore Methylation Sequencing   \n")
 cat("================================================================================\n")
-cat(paste("Version:", SCRIPT_VERSION, "|", "Release Date:", SCRIPT_DATE, "\n"))
+cat(paste0("MethylSense ", METHYLSENSE_VERSION, " (", METHYLSENSE_VERSION_DATE, ")\n"))
+cat(paste0("MethylSense_analysis.R ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")\n"))
 cat(paste("Start Time:", format(Sys.time(), "%Y-%m-%d %H:%M:%S"), "\n"))
 cat(paste("Working Directory:", getwd(), "\n"))
 cat(paste("R Version:", R.version.string, "\n"))
@@ -235,7 +127,7 @@ cat("\n")
 cat("Features:\n")
 cat("  * 10 machine learning algorithms (RF, SVM, XGBoost, etc.)\n")
 cat("  * Cross-validation with 95% confidence intervals\n")
-cat("  * Nested CV for unbiased performance estimation\n")
+cat("  * Nested CV retunes the model inside each training set\n")
 cat("  * Custom group names and publication-ready colors\n")
 cat("  * Comprehensive visualisation suite\n")
 cat("  * Species-agnostic methylation biomarker discovery\n")
@@ -247,7 +139,10 @@ cat("  MethylSense: high accuracy machine learning-based diagnostics for\n")
 cat("  Aspergillus fumigatus infection in chickens using host cell-free DNA\n")
 cat("  methylation and Nanopore sequencing. J Clin Microbiol 0:e01054-25.\n")
 cat("  https://doi.org/10.1128/jcm.01054-25\n")
-cat("================================================================================\n\n")
+cat("================================================================================\n")
+cat("Progress view on screen. Full log: run_log.txt. Use --verbose for the full screen log.\n\n")
+flush(stdout())
+boot_msg(format(Sys.time(), "%H:%M:%S"), "  Splash ready. Loading R packages next...")
 
 # ================================================================================
 # HELP AND DOCUMENTATION FUNCTIONS
@@ -255,16 +150,16 @@ cat("===========================================================================
 show_help <- function() {
   cat("\n")
   cat("================================================================================\n")
-  cat(paste0("                      METHYLSENSE ", SCRIPT_VERSION, " - HELP GUIDE                          \n"))
+  cat(paste0("                      METHYLSENSE ", METHYLSENSE_VERSION, " - HELP GUIDE                          \n"))
   cat("================================================================================\n")
+  cat(paste0("  Package ", METHYLSENSE_VERSION, " | MethylSense_analysis.R ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")\n"))
   cat("\n")
   cat("Description:\n")
-  cat("  MethylSense detects differentially methylated regions (DMRs) from Nanopore\n")
-  cat("  bisulfite sequencing data and trains machine learning classifiers for\n")
-  cat("  epigenetic diagnostics and biomarker discovery.\n")
+  cat("  MethylSense finds differentially methylated regions from Nanopore\n")
+  cat("  methylation counts and trains classifiers for diagnostic markers.\n")
   cat("\n")
   cat("Usage:\n")
-  cat("  Rscript MethylSense.R --qs_file <file> --output_dir <dir> [OPTIONS]\n")
+  cat("  Rscript MethylSense_analysis.R --qs_file <file> --output_dir <dir> [OPTIONS]\n")
   cat("\n")
   cat("================================================================================\n")
   cat("Required arguments:\n")
@@ -278,9 +173,9 @@ show_help <- function() {
   cat("  --bed_files FILE1,FILE2,...\n")
   cat("                        Comma-separated BED files for genomic windows\n")
   cat("  --models MODEL1,MODEL2,...\n")
-  cat("                        ML models: rf,svm,glmnet,nnet,knn,lda,nb,ranger,xgboost\n")
+  cat("                        ML models: rf,glmnet,knn,lda,svm,xgboost,nb,ranger,logreg,nnet\n")
   cat("                        Or use categories: all, fast, biomarker, interpretable\n")
-  cat("                        [default: rf,svm,glmnet,nnet,knn,lda,nb]\n")
+  cat("                        [default: rf,glmnet,xgboost]\n")
   cat("  --min_accuracy N      Minimum accuracy to save models [default: 0.7]\n")
   cat("\n")
   cat("================================================================================\n")
@@ -301,9 +196,29 @@ show_help <- function() {
   cat("                          Healthy vs Disease:   '#1b9e77,#d95f02' (teal,orange)\n")
   cat("                          Three groups:         '#4575b4,#fee090,#d73027'\n")
   cat("\n")
-  cat("  --positive_class NAME Positive class for binary ROC curves\n")
+  cat("  --positive_class NAME Required. The case group. The differential test,\n")
+  cat("                        the sign, and the marker file all use this group\n")
+  cat("                        minus --reference_class.\n")
+  cat("                        Other groups stay in the classifier and are not\n")
+  cat("                        pooled into the case. Hyper means higher in this\n")
+  cat("                        group than in the reference group.\n")
   cat("                        Must match one of --group_names\n")
   cat("                        Example: --positive_class Infected\n")
+  cat("\n")
+  cat("  --reference_class NAME Required. The control group. The difference is\n")
+  cat("                        --positive_class minus this group, and the q-value\n")
+  cat("                        is that same pair. The marker file stores this\n")
+  cat("                        name in negative_class. The run stops if this is\n")
+  cat("                        omitted or if it is the same group as the case.\n")
+  cat("                        Example: --reference_class Control\n")
+  cat("\n")
+  cat("  --omnibus             Select DMRs by an any-group test instead of the\n")
+  cat("                        case-versus-control test. A window passes when any\n")
+  cat("                        group differs and its q-value is below the threshold.\n")
+  cat("                        The methylation difference is the spread across groups,\n")
+  cat("                        so --hyper_threshold is the minimum spread. The hypo\n")
+  cat("                        cutoff does not add windows. The classifier still uses\n")
+  cat("                        --positive_class. Off by default.\n")
   cat("\n")
   cat("  --treatment_mapping CODE=NAME,...\n")
   cat("                        Map numeric treatment codes to group names\n")
@@ -317,27 +232,38 @@ show_help <- function() {
   cat("================================================================================\n")
   cat("Validation options:\n")
   cat("================================================================================\n")
-  cat("  --cv_repeats N        Number of CV repeats (0=disabled, 5-10 recommended)\n")
-  cat("                        Always runs regular CV for quick validation\n")
-  cat("                        Provides mean +/- 95% CI [default: 0]\n")
+  cat("  --cv_repeats N        Regular cross-validation repeats [default: 10]\n")
+  cat("                        0 turns cross-validation off\n")
+  cat("                        Each repeat reports a mean and a 95% interval\n")
   cat("\n")
-  cat("  --nested_cv           ADDITIONALLY run nested CV (gold standard)\n")
+  cat("  --nested_cv           ALSO retune the model inside each training set\n")
   cat("                        Requires --cv_repeats > 0\n")
   cat("                        Runs BOTH regular and nested CV\n")
-  cat("                        Nested CV gives unbiased performance estimates\n")
-  cat("                        Takes 5-10x longer than regular CV\n")
-  cat("                        USE FOR PUBLICATION: Report nested CV results\n")
+  cat("                        Markers are still chosen once, from every animal\n")
+  cat("                        Slower, because each outer training set retunes the model\n")
+  cat("                        Use --no_leakage to repeat marker selection as well\n")
+  cat("\n")
+  cat("  --no_leakage          Also repeat marker selection inside each training set\n")
+  cat("                        The usual cross-validation still runs and is still reported\n")
+  cat("                        Requires --cv_repeats > 0 and a fresh differential test\n")
+  cat("                        Adds about one differential test per outer training set\n")
+  cat("                        Writes both accuracies and the marker overlap to the report\n")
   cat("\n")
   cat("  Cross-Validation Types Explained:\n")
-  cat("    Regular CV:  Fast, good for development, slightly optimistic\n")
-  cat("    Nested CV:   Slow, gold standard, unbiased (required for papers)\n")
-  cat("    Both saved:  Compare to estimate optimism bias\n")
+  cat("    Regular CV:  Fast, good for development\n")
+  cat("    Nested CV:   Slower, retunes the model on each training set\n")
+  cat("    Both saved:  Compare to estimate the model-tuning gap\n")
   cat("\n")
   cat("================================================================================\n")
   cat("DMR filtering options:\n")
   cat("================================================================================\n")
   cat("  --qvalue_threshold N  Q-value threshold for DMR significance [default: 0.05]\n")
-  cat("  --min_coverage N      Minimum read coverage per CpG [default: 20]\n")
+  cat("                        --qval sets the same threshold\n")
+  cat("                        A region is kept when its q-value is below N\n")
+  cat("  --overdispersion METHOD\n")
+  cat("                        DMR overdispersion correction: none, MN, or shrinkMN\n")
+  cat("                        none keeps the binomial test [default: none]\n")
+  cat("  --min_coverage N      Minimum covered bases inside a window [default: 10]\n")
   cat("  --hyper_threshold N   Min % for hypermethylated DMRs [default: 5.0]\n")
   cat("  --hypo_threshold N    Max % for hypomethylated DMRs [default: -2.0]\n")
   cat("  --disable_meth_filter Disable methylation filtering (q-value only)\n")
@@ -350,9 +276,9 @@ show_help <- function() {
   cat("================================================================================\n")
   cat("Feature selection options:\n")
   cat("================================================================================\n")
-  cat("  --max_markers N       Maximum DMRs as features [default: 100]\n")
-  cat("  --min_markers N       Minimum DMRs to start training [default: 8]\n")
-  cat("  --marker_step N       Step size for marker iteration [default: 1]\n")
+  cat("  --marker_range MIN:MAX\n")
+  cat("                        Marker set sizes to train, inclusive [default: 2:50]\n")
+  cat("                        Example: --marker_range 2:40\n")
   cat("\n")
   cat("================================================================================\n")
   cat("Output options:\n")
@@ -370,7 +296,9 @@ show_help <- function() {
   cat("================================================================================\n")
   cat("  --reproducible        Fixed seeds for reproducibility [default: FALSE]\n")
   cat("  --force_ml            Force re-run even if cached results exist\n")
-  cat("  --verbose             Enable verbose output\n")
+  cat("  --verbose             Print the full log on screen\n")
+  cat("                        The default screen is a short progress view\n")
+  cat("                        The full text is always written to run_log.txt\n")
   cat("  -h, --help            Show this help message\n")
   cat("  --show_output         Show detailed output directory structure\n")
   cat("  --version             Show version information\n")
@@ -381,58 +309,59 @@ show_help <- function() {
   cat("================================================================================\n")
   cat("\n")
   cat("1. Basic analysis:\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/\n")
   cat("\n")
   cat("2. With custom group names and colors (publication-ready):\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("     --group_names Control,Infected \\\n")
   cat("     --group_colors '#4575b4,#d73027' \\\n")
-  cat("     --positive_class Infected\n")
+  cat("     --positive_class Infected \\\n")
+  cat("     --reference_class Control\n")
   cat("\n")
   cat("3. With 5-fold cross-validation:\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("     --cv_repeats 5 --group_names Control,Disease\n")
   cat("\n")
-  cat("4. Nested CV for publication (gold standard):\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("4. Nested CV for model tuning:\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("     --cv_repeats 5 --nested_cv \\\n")
   cat("     --group_names Control,Infected \\\n")
   cat("     --group_colors blue,red\n")
   cat("\n")
   cat("5. With predefined train/test split:\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("     --train_test_file splits.xlsx --cv_repeats 5\n")
   cat("\n")
   cat("6. Three-group comparison with custom colors:\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("     --group_names Control,Mild,Severe \\\n")
   cat("     --group_colors '#4575b4,#fee090,#d73027'\n")
   cat("\n")
   cat("7. Fast biomarker models only:\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("     --models biomarker --cv_repeats 5\n")
   cat("\n")
-  cat("For detailed output structure: Rscript MethylSense.R --show_output\n")
-  cat("For available models: Rscript MethylSense.R --list-models\n")
+  cat("For detailed output structure: Rscript MethylSense_analysis.R --show_output\n")
+  cat("For available models: Rscript MethylSense_analysis.R --list-models\n")
   cat("\n")
   cat("8. High-resolution PNG for publication:\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("     --plot_format png --plot_dpi 600\n")
   cat("\n")
   cat("9. Vector graphics (SVG) for Nature journals:\n")
-  cat("   Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("   Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("     --plot_format svg --plot_dpi 300\n")
   cat("\n")
   cat("10. All formats (PNG + JPEG + SVG):\n")
-  cat("    Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("    Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("      --plot_format all --plot_dpi 300\n")
   cat("\n")
   cat("11. Multiple specific formats:\n")
-  cat("    Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("    Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("      --plot_format 'png,svg' --plot_dpi 600\n")
   cat("\n")
   cat("12. Excluding sex chromosomes (recommended for safety):\n")
-  cat("    Rscript MethylSense.R --qs_file data.qs2 --output_dir results/ \\\n")
+  cat("    Rscript MethylSense_analysis.R --qs_file data.qs2 --output_dir results/ \\\n")
   cat("      --exclude_sex_chroms --group_names Control,Disease\n")
   cat("\n")
   cat("================================================================================\n")
@@ -471,107 +400,56 @@ show_output_structure <- function() {
   cat("\n")
   cat("output_dir/\n")
   cat("|\n")
-  cat("+-- [region_name]/                    # One folder per genomic window size\n")
+  cat("+-- 00_how_to_read.txt                 # Read this first\n")
+  cat("|\n")
+  cat("+-- report/                            # Ranked models, open the HTML\n")
+  cat("|   +-- ANALYSIS_REPORT.html\n")
+  cat("|   +-- ANALYSIS_REPORT.md\n")
+  cat("|   +-- analysis_summary.csv\n")
+  cat("|   +-- analysis_settings.txt\n")
+  cat("|\n")
+  cat("+-- log/\n")
+  cat("|   +-- run_log.txt\n")
+  cat("|\n")
+  cat("+-- [window_size]/                    # One folder per genomic window size\n")
   cat("|   |\n")
-  cat("|   +-- [model_name]/                 # One folder per ML model (rf, svm, etc.)\n")
+  cat("|   +-- differential_methylation/\n")
+  cat("|   |   +-- tables/                  # Which regions differ, and by how much\n")
+  cat("|   |   +-- plots/                   # Manhattan plot\n")
+  cat("|   |\n")
+  cat("|   +-- [model_name]/                # svm, rf, and the other models\n")
   cat("|       |\n")
-  cat("|       +-- markers_[N]/              # Results for N markers\n")
+  cat("|       +-- markers_[N]/             # This model, using N windows\n")
   cat("|           |\n")
-  cat("|           +-- model.rds             # Trained model object (for predictions)\n")
-  cat("|           +-- predictions.csv       # Test set predictions\n")
-  cat("|           +-- metrics.csv           # Performance metrics (Acc, AUC, Sens, Spec, F1)\n")
+  cat("|           +-- model.rds\n")
+  cat("|           +-- feature_medians.csv\n")
+  cat("|           +-- model_summary.txt\n")
   cat("|           |\n")
-  cat("|           +-- cross_validation/     # CV results (if --cv_repeats > 0)\n")
-  cat("|           |   |\n")
-  cat("|           |   +-- cv_summary_[model]_[N]markers.csv\n")
-  cat("|           |   |   # Mean +/- 95% CI for all metrics\n")
-  cat("|           |   |\n")
-  cat("|           |   +-- cv_detailed_[model]_[N]markers.csv\n")
-  cat("|           |   |   # Individual results for each CV repeat\n")
-  cat("|           |   |\n")
-  cat("|           |   +-- cv_predictions_[model]_[N]markers.csv\n")
-  cat("|           |   |   # Predictions from all CV repeats\n")
-  cat("|           |   |\n")
-  cat("|           |   +-- nested_cv_summary_[model]_[N]markers.csv\n")
-  cat("|           |   |   # Unbiased estimates (if --nested_cv enabled)\n")
-  cat("|           |   |\n")
-  cat("|           |   +-- nested_cv_hyperparameters_[model]_[N]markers.csv\n")
-  cat("|           |       # Best hyperparameters per outer fold\n")
+  cat("|           +-- windows_in_this_model/\n")
+  cat("|           |   +-- tables/          # Coordinates and methylation values\n")
+  cat("|           |   +-- plots/           # Bar plot, heatmap, group summary\n")
   cat("|           |\n")
-  cat("|           +-- dmr_barplot_[N]markers.png\n")
-  cat("|           |   # Bar plot of top DMRs with significance\n")
+  cat("|           +-- predictions/\n")
+  cat("|           |   +-- tables/          # Calls for animals the model did not train on\n")
+  cat("|           |   +-- plots/           # ROC, precision-recall, confusion matrix\n")
   cat("|           |\n")
-  cat("|           +-- methylation_heatmap_[N]markers.png\n")
-  cat("|           |   # Clustered heatmap of methylation patterns\n")
+  cat("|           +-- repeated_splits/\n")
+  cat("|           |   +-- tables/          # The same check on many new splits\n")
+  cat("|           |   +-- plots/\n")
   cat("|           |\n")
-  cat("|           +-- group_methylation_summary_[N]markers.png\n")
-  cat("|           |   # Mean methylation per group with error bars\n")
-  cat("|           |\n")
-  cat("|           +-- group_methylation_stats_[N]markers.csv\n")
-  cat("|           |   # Statistics for group summary plot\n")
-  cat("|           |\n")
-  cat("|           +-- roc_curves_multiclass.png\n")
-  cat("|           |   # ROC curves (one-vs-rest for multi-class)\n")
-  cat("|           |\n")
-  cat("|           +-- confusion_matrix_plot.png\n")
-  cat("|           |   # Prediction vs actual scatter plot\n")
-  cat("|           |\n")
-  cat("|           +-- metrics_plot.png\n")
-  cat("|               # Bar chart of all performance metrics\n")
+  cat("|           +-- random_forest/       # Only when the model is a random forest\n")
+  cat("|               +-- plots/\n")
   cat("|\n")
-  cat("+-- train_test_splits/\n")
-  cat("|   |\n")
-  cat("|   +-- TRAIN_dataset_[region]_[N]markers.csv\n")
-  cat("|   |   # Complete training dataset with all features\n")
-  cat("|   |\n")
-  cat("|   +-- TEST_dataset_[region]_[N]markers.csv\n")
-  cat("|   |   # Complete test dataset with all features\n")
-  cat("|   |\n")
-  cat("|   +-- VALIDATION_[region]_[N]markers.txt\n")
-  cat("|   |   # Text summary of split with sample IDs\n")
-  cat("|   |\n")
-  cat("|   +-- split_[region]_[N]markers.csv\n")
-  cat("|       # Simple train/test assignment per sample\n")
-  cat("|\n")
-  cat("+-- precomputed_data/\n")
-  cat("|   |\n")
-  cat("|   +-- precomputed_methylation_matrix_[region].rds\n")
-  cat("|   |   # Cached methylation matrix for significant DMRs\n")
-  cat("|   |\n")
-  cat("|   +-- dmr_summary_[region].csv\n")
-  cat("|       # Summary of all detected DMRs for this region\n")
-  cat("|\n")
-  cat("+-- complete_dmr_datasets/\n")
-  cat("|   |\n")
-  cat("|   +-- ALL_DMRs_complete_dataset_[region].csv\n")
-  cat("|   |   # ALL detected DMRs (not filtered by significance)\n")
-  cat("|   |\n")
-  cat("|   +-- united_meth_object_[region]_[timestamp].qs2\n")
-  cat("|   |   # United methylation object (can be large)\n")
-  cat("|   |\n")
-  cat("|   +-- united_meth_metadata_[region]_[timestamp].rds\n")
-  cat("|       # Metadata for united object\n")
-  cat("|\n")
-  cat("+-- clustering_analysis/\n")
-  cat("|   |\n")
-  cat("|   +-- [clustering plots and results]\n")
-  cat("|\n")
-  cat("+-- ml_training_logs/\n")
-  cat("|   |\n")
-  cat("|   +-- training_log_[timestamp].txt\n")
-  cat("|       # Detailed log of ML training process\n")
-  cat("|\n")
-  cat("+-- unmatched_samples/\n")
-  cat("    |\n")
-  cat("    +-- unmatched_samples_[region].csv\n")
-  cat("        # Samples that couldn't be matched (if using --train_test_file)\n")
+  cat("+-- train_and_test_animals/          # Which animals were used to train, and which were held out\n")
+  cat("+-- marker_selection_check/          # Only with --no_leakage\n")
+  cat("+-- methylation_at_each_cpg/         # Only with --cpg_report\n")
   cat("\n")
   cat("Key files for publication:\n")
-  cat("  - cv_summary_*.csv        : Mean performance +/- 95% CI\n")
-  cat("  - nested_cv_summary_*.csv : Unbiased performance estimates\n")
-  cat("  - metrics.csv             : Single train/test performance\n")
-  cat("  - TRAIN/TEST_dataset_*.csv: Complete datasets for validation\n")
-  cat("  - All .png files          : Figures for manuscript\n")
+  cat("  - report/ANALYSIS_REPORT.html\n")
+  cat("  - predictions/tables/metrics.csv\n")
+  cat("  - repeated_splits/tables/\n")
+  cat("  - marker_selection_check/\n")
+  cat("  - feature_medians.csv\n")
   cat("\n")
 }
 
@@ -599,56 +477,44 @@ if ("--version" %in% args) {
   cat("================================================================================\n")
   cat("MethylSense: Interpretable ML for Epigenetic Diagnostics\n")
   cat("================================================================================\n")
-  cat(paste("Version:", SCRIPT_VERSION, "\n"))
-  cat(paste("Release Date:", SCRIPT_DATE, "\n"))
+  cat(paste0("MethylSense ", METHYLSENSE_VERSION, " (", METHYLSENSE_VERSION_DATE, ")\n"))
+  cat(paste0("MethylSense_analysis.R ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")\n"))
   cat("\n")
   cat("Citation:\n")
   cat("  Drag MH, Hvilsom C, Poulsen LL, Jensen HE, Tahas SA, Leineweber C,\n")
   cat("  Cray C, Bertelsen MF, Bojesen AM.\n")
   cat("  J Clin Microbiol 0:e01054-25 | doi: 10.1128/jcm.01054-25\n")
   cat("\n")
-  cat("For full help: Rscript MethylSense.R --help\n")
-  cat("For output structure: Rscript MethylSense.R --show_output\n")
+  cat("For full help: Rscript MethylSense_analysis.R --help\n")
+  cat("For output structure: Rscript MethylSense_analysis.R --show_output\n")
   cat("================================================================================\n")
   quit(save = "no", status = 0)
 }
 
-suppressPackageStartupMessages({
-  library(jsonlite)
-  library(optparse)
-  library(methylKit)
-  library(GenomicRanges)
-  library(caret)
-  library(randomForest)
-  library(pROC)
-  library(PRROC)
-  library(dplyr)
-  library(data.table)
-  library(ggplot2)
-  library(reshape2)
-  library(qs2)
-  library(parallel)
-  library(doParallel)
-  library(foreach)
-  library(genomation)
-  library(regioneR)
-  library(pheatmap)
-  library(RColorBrewer)
-  library(viridis)
-  library(xgboost)
-  library(naivebayes)
-  library(ranger)
-  library(MASS)
-  library(e1071)
-  library(tree)
-  library(rpart)
-  library(rpart.plot)
-  library(data.table)
-  library(factoextra)
-  library(cluster)
-  library(corrplot)
-  library(readxl)
-})
+.ms_boot_packages <- c(
+  "jsonlite", "optparse", "methylKit", "GenomicRanges", "caret", "randomForest",
+  "pROC", "PRROC", "dplyr", "data.table", "ggplot2", "reshape2", "qs2",
+  "parallel", "doParallel", "foreach", "genomation", "regioneR", "pheatmap",
+  "RColorBrewer", "viridis", "xgboost", "naivebayes", "ranger", "MASS", "e1071",
+  "tree", "rpart", "rpart.plot", "factoextra", "cluster", "corrplot", "readxl"
+)
+boot_msg(
+  format(Sys.time(), "%H:%M:%S"),
+  "  Loading ", length(.ms_boot_packages), " R packages (this can take a minute)..."
+)
+for (.ms_i in seq_along(.ms_boot_packages)) {
+  .ms_pkg <- .ms_boot_packages[[.ms_i]]
+  boot_msg(sprintf(
+    "%s  [%2d/%d] %s",
+    format(Sys.time(), "%H:%M:%S"),
+    .ms_i, length(.ms_boot_packages), .ms_pkg
+  ))
+  suppressMessages(suppressPackageStartupMessages(
+    library(.ms_pkg, character.only = TRUE)
+  ))
+}
+boot_msg(format(Sys.time(), "%H:%M:%S"), "  Packages ready.")
+rm(.ms_boot_packages, .ms_i, .ms_pkg)
 
 # ================================================================================
 # METHYLSENSE GLOBAL THEME CONFIGURATION
@@ -689,6 +555,82 @@ nullfile <- function() {
   }
 }
 
+run_quietly <- function(expr) {
+  if (exists("opt") && isTRUE(opt$verbose)) {
+    return(force(expr))
+  }
+  value <- NULL
+  capture.output(
+    value <- suppressMessages(suppressWarnings(force(expr))),
+    file = nullfile()
+  )
+  value
+}
+
+train_quietly <- function(...) {
+  if (exists("opt") && isTRUE(opt$verbose)) {
+    return(train(...))
+  }
+  fit <- NULL
+  capture.output(
+    fit <- suppressMessages(suppressWarnings(train(...))),
+    file = nullfile()
+  )
+  fit
+}
+
+train_svm_radial <- function(train_data, svm_ctrl, svm_grid, svm_metric) {
+  fit <- tryCatch(
+    train_quietly(label ~ .,
+      data = train_data, method = "svmRadial",
+      trControl = svm_ctrl, tuneGrid = svm_grid,
+      preProcess = c("center", "scale"), metric = svm_metric
+    ),
+    error = function(e) e
+  )
+  if (!inherits(fit, "error")) {
+    return(fit)
+  }
+  # kernlab fits its probability model with its own 3-fold CV. In a small
+  # training fold one class can be missing there, and every setting then fails.
+  # Tune without probabilities, then fit once on all training animals.
+  tune_ctrl <- svm_ctrl
+  tune_ctrl$classProbs <- FALSE
+  tune_ctrl$summaryFunction <- defaultSummary
+  tune_ctrl$savePredictions <- "none"
+  tuned <- train_quietly(label ~ .,
+    data = train_data, method = "svmRadial",
+    trControl = tune_ctrl, tuneGrid = svm_grid,
+    preProcess = c("center", "scale"), metric = "Accuracy"
+  )
+  final <- train_quietly(label ~ .,
+    data = train_data, method = "svmRadial",
+    trControl = trainControl(method = "none", classProbs = TRUE),
+    tuneGrid = tuned$bestTune, preProcess = c("center", "scale")
+  )
+  final$results <- tuned$results
+  final$resample <- tuned$resample
+  final
+}
+
+
+# Folders inside one markers_N directory. The trained model stays at the top
+# because later steps look for model.rds there.
+prepare_marker_dirs <- function(model_dir) {
+  dirs <- list(
+    root = model_dir,
+    markers = file.path(model_dir, "windows_in_this_model", "tables"),
+    marker_plots = file.path(model_dir, "windows_in_this_model", "plots"),
+    test = file.path(model_dir, "predictions", "tables"),
+    test_plots = file.path(model_dir, "predictions", "plots"),
+    cv = file.path(model_dir, "repeated_splits", "tables"),
+    cv_plots = file.path(model_dir, "repeated_splits", "plots"),
+    forest_plots = file.path(model_dir, "random_forest", "plots")
+  )
+  always <- dirs[c("markers", "marker_plots", "test", "test_plots")]
+  lapply(always, dir.create, recursive = TRUE, showWarnings = FALSE)
+  dirs
+}
 
 # Function to generate model summary (integrated from your summary script)
 generate_model_summary <- function(model_rds_path, output_dir) {
@@ -742,12 +684,15 @@ generate_model_summary <- function(model_rds_path, output_dir) {
         }
         if (inherits(cf, "dgCMatrix") || is.matrix(cf)) {
           mat <- as.matrix(cf)
+          if (ncol(mat) < 1 || nrow(mat) < 1) {
+            return(NULL)
+          }
           if (ncol(mat) > 1) {
             sel <- 1L
             lam <- safe(as.numeric(m$bestTune$lambda))
-            if (!is.null(lam) && !is.null(colnames(mat))) {
+            if (length(lam) == 1 && !is.null(colnames(mat))) {
               diffs <- suppressWarnings(abs(as.numeric(colnames(mat)) - lam))
-              if (all(is.finite(diffs))) sel <- which.min(diffs)
+              if (length(diffs) > 0 && all(is.finite(diffs))) sel <- which.min(diffs)
             }
             mat <- mat[, sel, drop = FALSE]
           }
@@ -758,7 +703,7 @@ generate_model_summary <- function(model_rds_path, output_dir) {
         }
       }
 
-      coefs_df <- extract_coefs_df(m)
+      coefs_df <- safe(extract_coefs_df(m))
 
       # Timing
       times_list <- safe({
@@ -889,12 +834,15 @@ log_start_time <- Sys.time()
 
 # Initialize logging system
 initialize_logging <- function(output_dir) {
-  log_file_path <<- file.path(output_dir, "run_log.txt")
+  log_dir <- file.path(output_dir, "log")
+  dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
+  log_file_path <<- file.path(log_dir, "run_log.txt")
 
   # Create log header
   header_lines <- c(
     paste(rep("=", 80), collapse = ""),
     "DMR + MACHINE LEARNING ANALYSIS - COMPLETE RUN LOG",
+    paste("MethylSense:", METHYLSENSE_VERSION),
     paste("Script Version:", SCRIPT_VERSION),
     paste("Start Time:", format(log_start_time, "%Y-%m-%d %H:%M:%S")),
     paste("Working Directory:", getwd()),
@@ -908,69 +856,650 @@ initialize_logging <- function(output_dir) {
   writeLines(header_lines, log_file_path)
 
   if (!is.null(log_file_path) && is.character(log_file_path)) {
-    cat("[LOG] Logging initialized:", basename(log_file_path), "\n")
-  } else {
+    if (exists("opt") && isTRUE(opt$verbose)) {
+      cat("[LOG] Logging initialized:", basename(log_file_path), "\n")
+    }
+  } else if (exists("opt") && isTRUE(opt$verbose)) {
     cat("[LOG] Logging initialized: run_log.txt\n")
   }
 }
 
-# Enhanced logging function that writes to both console and log file
-# Enhanced logging function that writes to both console and log file
-# Debug mode (--debug) shows ALL messages; default mode shows only essential output
+# Screen output is a short progress view. The full text always goes to run_log.txt.
+# --verbose prints the log on screen as well. --debug adds the [DEBUG] lines.
+# --quiet keeps errors, warnings, and the final completion line.
+console_bar_open <- FALSE
+
+console_con <- stdout()
+console_msg_con <- NULL
+console_muted <- FALSE
+console_live <- FALSE
+console_tty <- isTRUE(tryCatch(isatty(stdout()), error = function(e) FALSE))
+
+console_write <- function(...) {
+  cat(..., file = console_con, sep = "")
+  flush(console_con)
+  invisible(NULL)
+}
+
+# Plot code, caret, methylKit and ggplot2 print straight to the screen and push
+# the progress block around. While muted, R output and messages go to the null
+# device, and the progress view writes to the terminal through its own connection.
+console_mute_start <- function() {
+  if (.Platform$OS.type == "windows" || isTRUE(opt$verbose) || isTRUE(opt$debug)) {
+    return(invisible(FALSE))
+  }
+  con <- tryCatch(file("/dev/stdout", open = "a", raw = TRUE), error = function(e) NULL)
+  if (is.null(con)) {
+    return(invisible(FALSE))
+  }
+  flush(stdout())
+  flush.console()
+  console_con <<- con
+  # Keep a direct stderr handle before message-sink mutes stderr().
+  boot_err_con <<- tryCatch(
+    file("/dev/stderr", open = "a", raw = TRUE),
+    error = function(e) {
+      tryCatch(file("/dev/tty", open = "w", raw = TRUE), error = function(e2) NULL)
+    }
+  )
+  sink(nullfile(), type = "output")
+  console_msg_sink_on()
+  console_muted <<- TRUE
+  # R 4.6 keeps running the next expression when a custom error handler returns.
+  # A real stop (bad split, missing file, and so on) has to end the process.
+  # R would otherwise print the stop on stderr first. Those extra lines land
+  # inside the logo, because the handler then moves the cursor by the old count.
+  options(show.error.messages = FALSE)
+  options(error = function() {
+    em <- geterrmessage()
+    try(console_notice_add(paste("[ERROR]", em)), silent = TRUE)
+    if (exists("log_file_path") && !is.null(log_file_path)) {
+      try(cat("[ERROR]", em, "\n", file = log_file_path, append = TRUE), silent = TRUE)
+    }
+    if (!interactive()) {
+      quit(save = "no", status = 1)
+    }
+  })
+  invisible(TRUE)
+}
+
+console_block_lines <- 0L
+console_notices <- character(0)
+console_notice_seen <- character(0)
+console_banner_lines <- character(0)
+console_banner_n <- 0L
+console_region_lines <- 0L
+console_notices_above <- 0L
+console_status <- "waiting"
+console_width <- 78L
+console_spin_tick <- 0L
+console_run_start <- NULL
+console_hb_wanted <- FALSE
+console_hb_dir <- NULL
+console_hb_pid <- NULL
+console_stages <- list(
+  windows = list(current = 0L, total = 0L, note = ""),
+  markers = list(current = 0L, total = 0L, note = ""),
+  models = list(current = 0L, total = 0L, note = "")
+)
+console_results <- list(
+  saved = 0L,
+  tested = 0L,
+  best_acc = NA_real_,
+  best_text = "none yet"
+)
+
+console_fit <- function(text, width = console_width) {
+  text <- gsub("[\r\n]", " ", as.character(text)[1])
+  if (is.na(text)) text <- ""
+  if (nchar(text) > width) substr(text, 1, width) else sprintf("%-*s", width, text)
+}
+
+console_rule <- function(ch = "-", width = console_width) {
+  paste(rep(ch, width), collapse = "")
+}
+
+console_box_line <- function(text = "", width = console_width) {
+  inner <- width - 4L
+  body <- gsub("[\r\n]", " ", as.character(text)[1])
+  if (is.na(body)) body <- ""
+  if (nchar(body) > inner) body <- substr(body, 1, inner)
+  paste0("| ", sprintf("%-*s", inner, body), " |")
+}
+
+console_bar_text <- function(current, total, width = 22L) {
+  if (total < 1L) {
+    return(paste(rep(".", width), collapse = ""))
+  }
+  filled <- min(width, round(width * min(1, current / total)))
+  paste0(
+    paste(rep("#", filled), collapse = ""),
+    paste(rep(".", width - filled), collapse = "")
+  )
+}
+
+console_spinner <- function() {
+  frames <- c("|", "/", "-", "\\")
+  console_spin_tick <<- console_spin_tick + 1L
+  frames[((console_spin_tick - 1L) %% 4L) + 1L]
+}
+
+console_fmt_secs <- function(secs) {
+  secs <- max(0L, as.integer(round(secs)))
+  if (secs < 60L) {
+    return(paste0(secs, "s"))
+  }
+  mins <- secs %/% 60L
+  rem <- secs %% 60L
+  if (mins < 60L) {
+    return(sprintf("%dm %02ds", mins, rem))
+  }
+  hours <- mins %/% 60L
+  mins <- mins %% 60L
+  sprintf("%dh %02dm", hours, mins)
+}
+
+console_progress_frac <- function() {
+  w <- console_stages$windows
+  mk <- console_stages$markers
+  md <- console_stages$models
+  if (is.null(w) || w$total < 1L) {
+    return(NA_real_)
+  }
+  done_windows <- max(0, w$current - 1L) / w$total
+  within <- 0.12
+  if (mk$total < 1L) {
+    if (isTRUE(grepl("count|unit|diff|DMR|methyl", console_status, ignore.case = TRUE))) {
+      within <- 0.35
+    }
+  } else {
+    model_part <- if (md$total > 0L) md$current / md$total else 0
+    marker_part <- (max(0, mk$current - 1L) + model_part) / mk$total
+    within <- 0.25 + 0.75 * min(1, marker_part)
+  }
+  min(0.99, done_windows + within / w$total)
+}
+
+console_timing_line <- function() {
+  if (is.null(console_run_start)) {
+    return("Elapsed  --  |  ETA  calculating...")
+  }
+  elapsed <- as.numeric(difftime(Sys.time(), console_run_start, units = "secs"))
+  if (identical(console_status, "analysis complete")) {
+    return(sprintf("Elapsed %s  |  finished", console_fmt_secs(elapsed)))
+  }
+  frac <- console_progress_frac()
+  if (!is.finite(frac) || frac < 0.03 || elapsed < 8) {
+    return(sprintf("Elapsed %s  |  ETA  calculating...", console_fmt_secs(elapsed)))
+  }
+  eta <- elapsed * (1 - frac) / frac
+  sprintf("Elapsed %s  |  ETA ~%s", console_fmt_secs(elapsed), console_fmt_secs(eta))
+}
+
+console_results_lines <- function() {
+  best <- if (is.na(console_results$best_acc)) {
+    "Best      none yet"
+  } else {
+    sprintf("Best      %s", console_results$best_text)
+  }
+  tallies <- sprintf(
+    "Tallies   tested %d  |  saved %d",
+    console_results$tested, console_results$saved
+  )
+  c(console_box_line("Results"), console_box_line(best), console_box_line(tallies))
+}
+
+console_build_lines <- function(spin) {
+  stage_line <- function(title, stage) {
+    if (stage$total < 1L) {
+      return(console_box_line(sprintf(
+        "%-8s [%s]  %s",
+        title,
+        console_bar_text(0, 0),
+        if (nzchar(stage$note)) stage$note else "waiting"
+      )))
+    }
+    console_box_line(sprintf(
+      "%-8s [%s]  %d/%d  %s",
+      title,
+      console_bar_text(stage$current, stage$total),
+      stage$current,
+      stage$total,
+      stage$note
+    ))
+  }
+  lines <- c(
+    console_rule("="),
+    console_box_line(paste0(spin, "  ", console_status)),
+    console_box_line(console_timing_line()),
+    console_box_line(""),
+    stage_line("Windows", console_stages$windows),
+    stage_line("Markers", console_stages$markers),
+    stage_line("Models", console_stages$models),
+    console_rule("-"),
+    console_results_lines(),
+    console_rule("=")
+  )
+  lines
+}
+
+console_state_path <- function() {
+  if (is.null(console_hb_dir)) {
+    return(NULL)
+  }
+  file.path(console_hb_dir, "state.rds")
+}
+
+console_state_save <- function() {
+  path <- console_state_path()
+  if (is.null(path)) {
+    return(invisible(NULL))
+  }
+  tryCatch(
+    saveRDS(
+      list(
+        status = console_status,
+        stages = console_stages,
+        notices = console_notices,
+        results = console_results,
+        run_start = console_run_start,
+        block_lines = console_block_lines,
+        width = console_width,
+        tick = console_spin_tick
+      ),
+      path
+    ),
+    error = function(e) NULL
+  )
+  invisible(NULL)
+}
+
+console_heartbeat_stop <- function() {
+  if (!is.null(console_hb_dir)) {
+    lock <- file.path(console_hb_dir, "alive")
+    if (file.exists(lock)) {
+      try(unlink(lock), silent = TRUE)
+    }
+  }
+  pid <- console_hb_pid
+  console_hb_pid <<- NULL
+  if (!is.null(pid) && is.finite(pid)) {
+    try(tools::pskill(pid), silent = TRUE)
+    for (i in 1:20) {
+      alive <- tryCatch({
+        # NA means process not found / already gone
+        isTRUE(tools::pskill(pid, signal = 0))
+      }, error = function(e) FALSE)
+      if (!isTRUE(alive)) break
+      Sys.sleep(0.05)
+    }
+  }
+  Sys.sleep(0.05)
+  invisible(NULL)
+}
+
+console_heartbeat_start <- function() {
+  if (.Platform$OS.type == "windows" || !isTRUE(console_tty)) {
+    return(invisible(FALSE))
+  }
+  if (!isTRUE(console_muted) || !isTRUE(console_hb_wanted)) {
+    return(invisible(FALSE))
+  }
+  if (exists("opt") && (isTRUE(opt$quiet) || isTRUE(opt$verbose) || isTRUE(opt$debug))) {
+    return(invisible(FALSE))
+  }
+  if (console_block_lines < 1L) {
+    return(invisible(FALSE))
+  }
+  console_heartbeat_stop()
+  if (is.null(console_hb_dir)) {
+    console_hb_dir <<- tempfile("ms_console_hb_")
+    dir.create(console_hb_dir, showWarnings = FALSE, recursive = TRUE)
+  }
+  lock <- file.path(console_hb_dir, "alive")
+  writeLines("1", lock)
+  console_state_save()
+  spin_r <- file.path(console_hb_dir, "spin.R")
+  writeLines(c(
+    "lock <- commandArgs(TRUE)[1]",
+    "statef <- commandArgs(TRUE)[2]",
+    "frames <- c('|', '/', '-', '\\\\')",
+    "old_n <- 0L",
+    "tick <- 0L",
+    "con <- tryCatch(file('/dev/stdout', open = 'a', raw = TRUE), error = function(e) file('/dev/tty', open = 'w', raw = TRUE))",
+    "fit <- function(text, width) {",
+    "  text <- gsub('[\\r\\n]', ' ', as.character(text)[1])",
+    "  if (is.na(text)) text <- ''",
+    "  if (nchar(text) > width) substr(text, 1, width) else sprintf('%-*s', width, text)",
+    "}",
+    "rule <- function(ch, width) paste(rep(ch, width), collapse = '')",
+    "box <- function(text, width) {",
+    "  inner <- width - 4L",
+    "  body <- gsub('[\\r\\n]', ' ', as.character(text)[1])",
+    "  if (is.na(body)) body <- ''",
+    "  if (nchar(body) > inner) body <- substr(body, 1, inner)",
+    "  paste0('| ', sprintf('%-*s', inner, body), ' |')",
+    "}",
+    "bar <- function(current, total, width = 22L) {",
+    "  if (total < 1L) return(paste(rep('.', width), collapse = ''))",
+    "  filled <- min(width, round(width * min(1, current / total)))",
+    "  paste0(paste(rep('#', filled), collapse = ''), paste(rep('.', width - filled), collapse = ''))",
+    "}",
+    "fmt <- function(secs) {",
+    "  secs <- max(0L, as.integer(round(secs)))",
+    "  if (secs < 60L) return(paste0(secs, 's'))",
+    "  m <- secs %/% 60L; r <- secs %% 60L",
+    "  if (m < 60L) return(sprintf('%dm %02ds', m, r))",
+    "  sprintf('%dh %02dm', m %/% 60L, m %% 60L)",
+    "}",
+    "Sys.sleep(0.05)",
+    "while (file.exists(lock)) {",
+    "  st <- tryCatch(readRDS(statef), error = function(e) NULL)",
+    "  if (is.null(st)) { Sys.sleep(0.2); next }",
+    "  # First paint must overwrite the parent box, never append below it.",
+    "  if (old_n < 1L) old_n <- as.integer(st$block_lines)",
+    "  if (old_n < 1L) { Sys.sleep(0.2); next }",
+    "  tick <- tick + 1L",
+    "  width <- st$width",
+    "  spin <- if (identical(st$status, 'analysis complete')) '+' else frames[((tick - 1L) %% 4L) + 1L]",
+    "  w <- st$stages$windows; mk <- st$stages$markers; md <- st$stages$models",
+    "  elapsed <- if (is.null(st$run_start)) NA_real_ else as.numeric(difftime(Sys.time(), st$run_start, units = 'secs'))",
+    "  timing <- if (!is.finite(elapsed)) 'Elapsed  --  |  ETA  calculating...' else if (identical(st$status, 'analysis complete')) sprintf('Elapsed %s  |  finished', fmt(elapsed)) else sprintf('Elapsed %s  |  ETA  updating...', fmt(elapsed))",
+    "  stage_line <- function(title, stage) {",
+    "    if (stage$total < 1L) return(box(sprintf('%-8s [%s]  %s', title, bar(0, 0), if (nzchar(stage$note)) stage$note else 'waiting'), width))",
+    "    box(sprintf('%-8s [%s]  %d/%d  %s', title, bar(stage$current, stage$total), stage$current, stage$total, stage$note), width)",
+    "  }",
+    "  best <- if (is.na(st$results$best_acc)) 'Best      none yet' else sprintf('Best      %s', st$results$best_text)",
+    "  tallies <- sprintf('Tallies   tested %d  |  saved %d', st$results$tested, st$results$saved)",
+    "  lines <- c(rule('=', width), box(paste0(spin, '  ', st$status), width), box(timing, width), box('', width),",
+    "    stage_line('Windows', w), stage_line('Markers', mk), stage_line('Models', md),",
+    "    rule('-', width), box('Results', width), box(best, width), box(tallies, width), rule('=', width))",
+    "  out <- c(sprintf('\\033[%dA', old_n), paste0('\\r\\033[2K', lines, collapse = '\\n'), '\\n')",
+    "  extra <- old_n - length(lines)",
+    "  if (extra > 0L) out <- c(out, paste(rep('\\r\\033[2K\\n', extra), collapse = ''), sprintf('\\033[%dA', extra))",
+    "  cat(paste(out, collapse = ''), file = con); flush(con)",
+    "  old_n <- length(lines)",
+    "  Sys.sleep(0.18)",
+    "}"
+  ), spin_r)
+  console_hb_pid <<- system2(
+    "Rscript",
+    c("--vanilla", spin_r, lock, console_state_path()),
+    stdout = FALSE,
+    stderr = FALSE,
+    wait = FALSE
+  )
+  invisible(TRUE)
+}
+
+console_paint <- function(force = FALSE) {
+  if (exists("opt") && (isTRUE(opt$quiet) || isTRUE(opt$verbose))) {
+    return(invisible(NULL))
+  }
+  # While the heartbeat owns the screen, only refresh shared state.
+  if (!isTRUE(force) && isTRUE(console_hb_wanted) && !is.null(console_hb_pid)) {
+    console_state_save()
+    return(invisible(NULL))
+  }
+  console_heartbeat_stop()
+  spin <- if (identical(console_status, "analysis complete")) "+" else console_spinner()
+  lines <- console_build_lines(spin)
+  old_n <- console_block_lines
+  out <- character(0)
+  if (old_n > 0L) {
+    out <- c(out, sprintf("\033[%dA", old_n))
+  }
+  out <- c(out, paste0("\r\033[2K", lines, collapse = "\n"), "\n")
+  extra <- old_n - length(lines)
+  if (extra > 0L) {
+    out <- c(out, paste(rep("\r\033[2K\n", extra), collapse = ""), sprintf("\033[%dA", extra))
+  }
+  console_write(paste(out, collapse = ""))
+  new_n <- length(lines)
+  if (old_n == 0L) {
+    console_region_lines <<- console_region_lines + new_n
+  } else {
+    console_region_lines <<- console_region_lines - old_n + new_n
+  }
+  console_block_lines <<- new_n
+  console_bar_open <<- TRUE
+  console_state_save()
+  invisible(NULL)
+}
+
+console_busy <- function(expr, status = NULL) {
+  if (!is.null(status)) {
+    console_status <<- paste(as.character(status), collapse = " ")
+    console_status <<- gsub("[\r\n]", " ", console_status)
+  }
+  # Draw one stable box, then let the heartbeat animate only that box.
+  console_hb_wanted <<- FALSE
+  console_paint(force = TRUE)
+  console_hb_wanted <<- TRUE
+  console_heartbeat_start()
+  on.exit({
+    console_heartbeat_stop()
+    console_hb_wanted <<- FALSE
+    console_paint(force = TRUE)
+  }, add = TRUE)
+  force(expr)
+}
+
+# methylKit forks for a multi-group differential test. A forked worker that
+# inherits sink() connections can stall, so the mute is lifted for that call.
+# The heartbeat keeps drawing the same box, so the spinner stays inside it.
+console_pause_mute <- function() {
+  if (!isTRUE(console_muted)) {
+    return(invisible(FALSE))
+  }
+  if (sink.number() > 0L) {
+    sink()
+  }
+  if (sink.number(type = "message") > 2L) {
+    sink(type = "message")
+  }
+  invisible(TRUE)
+}
+
+# One message connection for the whole run. A new file() on every leakage
+# test leaves the old one open, and a long nested CV run hits R's limit.
+console_msg_sink_on <- function() {
+  if (sink.number(type = "message") > 2L) {
+    return(invisible(TRUE))
+  }
+  if (is.null(console_msg_con) || !isOpen(console_msg_con)) {
+    if (!is.null(console_msg_con)) {
+      try(close(console_msg_con), silent = TRUE)
+    }
+    console_msg_con <<- file(nullfile(), open = "w")
+  }
+  sink(console_msg_con, type = "message")
+  invisible(TRUE)
+}
+
+console_resume_mute <- function() {
+  if (!isTRUE(console_muted)) {
+    return(invisible(FALSE))
+  }
+  if (sink.number() == 0L) {
+    sink(nullfile(), type = "output")
+  }
+  console_msg_sink_on()
+  invisible(TRUE)
+}
+
+console_notice_add <- function(text) {
+  text <- paste(as.character(text), collapse = " ")
+  text <- gsub("[\r\n]", " ", text)
+  text <- trimws(gsub("\\s*\\[Context: [^]]*\\]", "", text))
+  if (!nzchar(text) || text %in% console_notice_seen) {
+    return(invisible(NULL))
+  }
+  console_notice_seen <<- c(console_notice_seen, text)
+  line <- console_fit(paste(format(Sys.time(), "[%H:%M:%S]"), text))
+  console_notices <<- c(console_notices, line)
+  console_notice_place(line)
+  invisible(NULL)
+}
+
+# Warnings stay above the logo. Each new one is counted, because the old count
+# stopped at the logo and the next warning was drawn inside it.
+console_notice_place <- function(line) {
+  if (!isTRUE(console_live) || console_banner_n < 1L || !isTRUE(console_tty)) {
+    console_write(line, "\n")
+    return(invisible(NULL))
+  }
+  wanted <- isTRUE(console_hb_wanted) && !is.null(console_hb_pid)
+  console_heartbeat_stop()
+  live_notices <- character(0)
+  if (length(console_notices) > console_notices_above) {
+    live_notices <- console_notices[(console_notices_above + 1L):length(console_notices)]
+  }
+  box <- character(0)
+  if (console_block_lines > 0L) {
+    spin <- if (identical(console_status, "analysis complete")) "+" else console_spinner()
+    box <- console_build_lines(spin)
+    console_block_lines <<- length(box)
+  }
+  lines <- c(live_notices, console_banner_lines, box)
+  up <- console_region_lines
+  out <- character(0)
+  if (up > 0L) {
+    out <- c(out, sprintf("\033[%dA", up))
+  }
+  out <- c(out, paste0("\r\033[2K", lines, collapse = "\n"), "\n")
+  extra <- up - length(lines)
+  if (extra > 0L) {
+    out <- c(out, paste(rep("\r\033[2K\n", extra), collapse = ""), sprintf("\033[%dA", extra))
+  }
+  console_write(paste(out, collapse = ""))
+  console_region_lines <<- length(lines)
+  console_state_save()
+  if (isTRUE(wanted) && console_block_lines > 0L) {
+    console_hb_wanted <<- TRUE
+    console_heartbeat_start()
+  }
+  invisible(NULL)
+}
+
+console_status_set <- function(text, paint = TRUE) {
+  console_status <<- paste(as.character(text), collapse = " ")
+  console_status <<- gsub("[\r\n]", " ", console_status)
+  if (isTRUE(paint)) console_paint()
+  invisible(NULL)
+}
+
+console_stage_set <- function(stage, current, total, note = "", paint = TRUE) {
+  console_stages[[stage]] <<- list(
+    current = as.integer(current),
+    total = as.integer(max(0, total)),
+    note = as.character(note)[1]
+  )
+  if (isTRUE(paint)) console_paint()
+  invisible(NULL)
+}
+
+console_window_size <- function(label) {
+  hit <- regmatches(as.character(label)[1], regexpr("[0-9]+bp", as.character(label)[1]))
+  if (length(hit) != 1L || !nzchar(hit)) {
+    return("")
+  }
+  bp <- suppressWarnings(as.integer(sub("bp$", "", hit)))
+  if (is.na(bp)) {
+    return(hit)
+  }
+  if (bp >= 1000L && bp %% 1000L == 0L) {
+    sprintf("%d kb", bp / 1000L)
+  } else {
+    sprintf("%d bp", bp)
+  }
+}
+
+console_results_update <- function(model, markers, accuracy, window = "", saved = FALSE) {
+  if (isTRUE(saved)) {
+    console_results$saved <<- console_results$saved + 1L
+  } else {
+    console_results$tested <<- console_results$tested + 1L
+  }
+  if (is.na(console_results$best_acc) || accuracy > console_results$best_acc) {
+    console_results$best_acc <<- accuracy
+    window_bit <- console_window_size(window)
+    console_results$best_text <<- if (nzchar(window_bit)) {
+      sprintf("%s, %s markers, %s, Acc %.2f", model, markers, window_bit, accuracy)
+    } else {
+      sprintf("%s, %s markers, Acc %.2f", model, markers, accuracy)
+    }
+  }
+  console_paint()
+  invisible(NULL)
+}
+
+console_window_note <- function(label) {
+  sized <- console_window_size(label)
+  if (nzchar(sized)) sized else console_fit(label, 24L)
+}
+
+console_close_bar <- function() {
+  console_heartbeat_stop()
+  console_hb_wanted <<- FALSE
+  console_block_lines <<- 0L
+  console_banner_n <<- 0L
+  console_banner_lines <<- character(0)
+  console_region_lines <<- 0L
+  console_notices_above <<- 0L
+  console_notices <<- character(0)
+  console_status <<- "waiting"
+  console_bar_open <<- FALSE
+}
+
+console_show_message <- function(msg) {
+  msg <- paste(as.character(msg), collapse = " ")
+  is_debug <- exists("opt") && isTRUE(opt$debug)
+  is_verbose <- exists("opt") && isTRUE(opt$verbose)
+  is_quiet <- exists("opt") && isTRUE(opt$quiet)
+  if (isTRUE(grepl("\\[DEBUG\\]", msg))) {
+    return(is_debug)
+  }
+  if (is_debug) {
+    return(TRUE)
+  }
+  if (is_quiet) {
+    return(isTRUE(grepl("^\\[(ERROR|WARN|FAIL)\\]", msg) || grepl("Analysis complete", msg)))
+  }
+  if (is_verbose) {
+    return(TRUE)
+  }
+  isTRUE(grepl(
+    paste(c(
+      "^\\[(ERROR|WARN|FAIL)\\]",
+      "^\\[NOLEAK\\].*(failed|Failed)",
+      "Analysis complete"
+    ), collapse = "|"),
+    msg
+  ))
+}
+
 log_msg <- function(msg, level = "INFO", write_immediately = TRUE, force_console = FALSE) {
+  msg <- paste(as.character(msg), collapse = " ")
   timestamp <- format(Sys.time(), "[%Y-%m-%d %H:%M:%S]")
   elapsed_time <- as.numeric(Sys.time() - log_start_time, units = "secs")
   elapsed_str <- sprintf("[+%.1fs]", elapsed_time)
-
-  # Format the complete log entry
   log_entry <- paste(timestamp, elapsed_str, paste0("[", level, "]"), msg)
 
-  # Check debug and quiet modes
-  is_debug <- exists("opt") && !is.null(opt$debug) && isTRUE(opt$debug)
-  is_quiet <- exists("opt") && !is.null(opt$quiet) && isTRUE(opt$quiet)
-
-  # Patterns that indicate essential messages (always shown)
-  essential_patterns <- c(
-    "^\\[STEP", "^STEP", "^\\[\\d+/\\d+\\]", # Step markers
-    "^\\[COMPLETE", "^\\[SUCCESS", "^\\[DONE", # Completion markers
-    "^\\[ERROR", "^\\[WARN", "^\\[FAIL", # Errors/warnings
-    "^\\[START", "Starting", "Initialising", # Start markers
-    "^\\[STRATEGY\\]", "STRATEGY", # Strategy activations
-    "^Analysis complete", "^Pipeline complete", # Completion messages
-    "^Training", "^Evaluating", "^Model", # ML progress
-    "^\\[RESULT", "^\\[SAVED", "^Saved", # Results
-    "^\\[DMR\\]", "^DMR", "Top.*DMRs", # DMR results
-    "^================", "^-{10,}", # Section dividers
-    "accuracy", "AUC", "performance" # Key metrics
-  )
-
-  # Patterns that indicate verbose/debug messages (hidden unless --debug)
-  verbose_patterns <- c(
-    "Processing sample", "Processing chunk", "Processing window",
-    "^  ", "^   ", "^    ", # Indented detail lines
-    "Total CpGs", "CpG observations", "CpG positions",
-    "samples\\)", "windows\\)", "regions\\)",
-    "Calculating", "Extracting", "Loading", # Intermediate steps
-    "chunk", "batch", "iteration",
-    "\\[VERBOSE\\]", "\\[DEBUG\\]",
-    "Memory", "memory", "RAM",
-    "Elapsed", "elapsed", "took",
-    "format\\(", "big.mark" # Formatting details
-  )
-
-  # Determine if message is essential or verbose
-  is_essential <- any(sapply(essential_patterns, function(p) grepl(p, msg, ignore.case = TRUE)))
-  is_verbose <- any(sapply(verbose_patterns, function(p) grepl(p, msg, ignore.case = FALSE)))
-
-  # Show message if: debug mode, essential, or not detected as verbose
-  should_show <- is_debug || force_console || (is_essential && !is_quiet) || (!is_verbose && !is_quiet)
-
-  if (should_show) {
-    console_msg <- paste(format(Sys.time(), "[%Y-%m-%d %H:%M:%S]"), msg)
-    cat(console_msg, "\n")
+  show_on_screen <- isTRUE(force_console) || isTRUE(console_show_message(msg))
+  if (show_on_screen) {
+    keep_block <- exists("opt") && !isTRUE(opt$quiet) && !isTRUE(opt$verbose)
+    if (keep_block) {
+      console_notice_add(msg)
+      if (isTRUE(console_live) && is.null(console_hb_pid)) {
+        console_paint()
+      }
+    } else {
+      console_close_bar()
+      console_write(paste(format(Sys.time(), "[%H:%M:%S]"), msg), "\n")
+    }
   }
 
-  # Always add to log file (even if hidden from console)
   if (!is.null(log_file_path)) {
     if (write_immediately) {
       cat(log_entry, "\n", file = log_file_path, append = TRUE)
@@ -1051,12 +1580,12 @@ save_plot_universal <- function(plot_obj, file_path, width = 10, height = 8,
     }
   }
 
-  # Parse formats
-  if (formats == "all") {
+  # Parse formats. A vector must not be compared as a single value.
+  formats <- as.character(formats)
+  if (length(formats) == 1L && !is.na(formats) && formats == "all") {
     formats <- c("png", "jpeg", "svg")
   } else {
-    formats <- unlist(strsplit(formats, ","))
-    formats <- trimws(formats)
+    formats <- trimws(unlist(strsplit(formats, ",")))
   }
 
   saved_files <- list()
@@ -1118,8 +1647,12 @@ check_completed_analyses <- function(region_data, output_dir) {
     reg_label <- region_info$label
 
     # Define expected output files for this region
-    precomputed_matrix_file <- file.path(output_dir, "precomputed_data", paste0("precomputed_methylation_matrix_", reg_label, ".rds"))
-    dmr_summary_file <- file.path(output_dir, "precomputed_data", paste0("dmr_summary_", reg_label, ".csv"))
+    precomputed_matrix_file <- find_region_file(
+      output_dir, reg_label, paste0("precomputed_methylation_matrix_", reg_label, ".rds")
+    )
+    dmr_summary_file <- find_region_file(
+      output_dir, reg_label, paste0("dmr_summary_", reg_label, ".csv")
+    )
 
     # Check if both critical files exist
     matrix_exists <- file.exists(precomputed_matrix_file)
@@ -1154,6 +1687,7 @@ load_completed_results <- function(completed_regions, output_dir) {
 
   # Look for existing results summary files
   possible_files <- c(
+    file.path(output_dir, "report", "analysis_summary.csv"),
     file.path(output_dir, "analysis_summary.csv")
   )
 
@@ -1184,14 +1718,50 @@ load_completed_results <- function(completed_regions, output_dir) {
 
 # Function to create organized directory structure
 # Function to create organized directory structure
+# Methylation tables for one window size live next to that window's models.
+region_store <- function(output_dir, reg_label) {
+  d <- file.path(output_dir, reg_label, "differential_methylation", "tables")
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  d
+}
+
+region_plots <- function(output_dir, reg_label) {
+  d <- file.path(output_dir, reg_label, "differential_methylation", "plots")
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  d
+}
+
+# A table lives in tables/. Its figure belongs in the plots/ folder beside that tables/ folder.
+region_plot_dir_for_table <- function(table_file) {
+  home <- dirname(table_file)
+  d <- if (basename(home) %in% c("tables", "results", "methylation")) {
+    file.path(dirname(home), "plots")
+  } else {
+    home
+  }
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  d
+}
+
+# A resumed run can still see files written by an older script.
+find_region_file <- function(output_dir, reg_label, filename) {
+  candidates <- c(
+    file.path(output_dir, reg_label, "differential_methylation", "tables", filename),
+    file.path(output_dir, reg_label, "results", filename),
+    file.path(output_dir, reg_label, "methylation", filename),
+    file.path(output_dir, "precomputed_data", filename),
+    file.path(output_dir, "complete_dmr_datasets", filename),
+    file.path(output_dir, filename)
+  )
+  hit <- candidates[file.exists(candidates)]
+  if (length(hit) > 0L) hit[[1]] else candidates[[1]]
+}
+
 create_output_structure <- function(base_output_dir) {
-  # Only core directories that are ALWAYS needed
   directories <- list(
-    ml_logs = file.path(base_output_dir, "ml_training_logs"),
-    train_test_splits = file.path(base_output_dir, "train_test_splits"),
-    precomputed_data = file.path(base_output_dir, "precomputed_data"),
-    complete_dmr_datasets = file.path(base_output_dir, "complete_dmr_datasets")
-    # NOTE: unmatched_samples, cv_analysis_plots, clustering_analysis created on-demand
+    report = file.path(base_output_dir, "report"),
+    log = file.path(base_output_dir, "log"),
+    train_test_splits = file.path(base_output_dir, "train_and_test_animals")
   )
 
   log_msg("[DIR] Creating organized output directory structure...")
@@ -1199,18 +1769,35 @@ create_output_structure <- function(base_output_dir) {
   for (dir_name in names(directories)) {
     dir_path <- directories[[dir_name]]
     dir.create(dir_path, recursive = TRUE, showWarnings = FALSE)
-    # Removed verbose logging for directory creation
   }
 
-  # cv_analysis_plots: only created on-demand when CV analysis generates plots
-  # (will be created when needed, not here)
+  directories$unmatched_samples <- file.path(base_output_dir, "train_and_test_animals", "unmatched")
 
-  # clustering_analysis: only created on-demand when clustering is actually performed
-  # (will be created when calling clustering functions, not here)
-
-  # unmatched_samples: only created on-demand when there are unmatched samples
-  # (path stored for later use)
-  directories$unmatched_samples <- file.path(base_output_dir, "unmatched_samples")
+  writeLines(c(
+    "How to read this folder",
+    "",
+    "Start with report/ANALYSIS_REPORT.html. It ranks every model.",
+    "",
+    "log/run_log.txt is the full record of the run.",
+    "",
+    "Each window size has its own folder.",
+    "  differential_methylation/tables   which regions differ, and by how much",
+    "  differential_methylation/plots    the Manhattan plot for that test",
+    "",
+    "Under a model, markers_40 means that model used 40 windows.",
+    "model.rds is the trained model.",
+    "  windows_in_this_model/tables   coordinates of those windows, and the methylation values",
+    "  windows_in_this_model/plots    bar plot, heatmap, and group summary",
+    "  predictions/tables             what the model said about animals it did not train on",
+    "  predictions/plots              ROC curves, precision-recall curves, and the confusion matrix",
+    "  repeated_splits/tables         the same check, repeated on new splits of the animals",
+    "  repeated_splits/plots          the figures for those repeats",
+    "  random_forest/plots            only when the model is a random forest",
+    "",
+    "train_and_test_animals/ names the animals in each split.",
+    "marker_selection_check/ appears when the windows were chosen again inside each training set.",
+    "methylation_at_each_cpg/ appears when a profile of every CpG was requested."
+  ), file.path(base_output_dir, "00_how_to_read.txt"))
 
   return(directories)
 }
@@ -1231,7 +1818,9 @@ create_output_structure <- function(base_output_dir) {
 #' @param treatment_vector Numeric vector of treatment labels (0/1)
 #' @param group_names Character vector of group names (length 2)
 #' @return data.table with CpG-level statistics
-extract_cpg_details <- function(meth_list, dmr_df, treatment_vector, group_names = c("Control", "Case")) {
+extract_cpg_details <- function(meth_list, dmr_df, treatment_vector,
+                                group_names = c("Control", "Case"),
+                                positive_class = NULL, reference_class = NULL) {
   # Deduplicate DMRs if present (same chr, start, end)
   if (!inherits(dmr_df, "data.frame")) dmr_df <- as.data.frame(dmr_df)
   # Standardize column names if needed
@@ -1242,9 +1831,15 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector, group_names
   if (all(c("chr", "start", "end") %in% names(dmr_df))) {
     dup_idx <- duplicated(dmr_df[, c("chr", "start", "end")])
     if (any(dup_idx)) {
-      log_msg(paste("[WARN] Removed", sum(dup_idx), "duplicate DMRs from input list"))
+      log_msg(paste("[RUN] Merged", sum(dup_idx), "DMRs chosen by more than one model"))
       dmr_df <- dmr_df[!dup_idx, ]
     }
+  }
+  rank_col <- intersect(c("qvalue", "pvalue"), names(dmr_df))
+  if (length(rank_col) > 0) {
+    effect_col <- intersect(c("abs_meth_difference", "meth_difference", "meth.diff"), names(dmr_df))
+    tie_break <- if (length(effect_col) > 0) -abs(as.numeric(dmr_df[[effect_col[1]]])) else seq_len(nrow(dmr_df))
+    dmr_df <- dmr_df[order(as.numeric(dmr_df[[rank_col[1]]]), tie_break), , drop = FALSE]
   }
   log_msg("================================================================================")
   log_msg("CPG-LEVEL REPORT v1.1 (2025-12-29)")
@@ -1267,9 +1862,33 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector, group_names
 
   all_cpg_data <- list()
 
-  # Create treatment-to-group mapping for multi-group support
-  unique_treatments <- sort(unique(treatment_vector))
-  treatment_to_group <- setNames(group_names[seq_along(unique_treatments)], as.character(unique_treatments))
+  # Group labels travel with the samples. Numeric codes are accepted only
+  # when they are already 0, 1, 2 in --group_names order.
+  if (is.factor(treatment_vector)) {
+    treatment_vector <- as.character(treatment_vector)
+  }
+  if (length(treatment_vector) != n_samples) {
+    stop("[ERROR] The CpG report group labels do not match the number of samples")
+  }
+  if (is.character(treatment_vector)) {
+    sample_groups <- treatment_vector
+  } else {
+    codes <- suppressWarnings(as.integer(treatment_vector))
+    expected <- seq.int(0L, length(group_names) - 1L)
+    if (any(is.na(codes)) || !all(unique(codes) %in% expected)) {
+      stop("[ERROR] CpG report treatment codes are not 0, 1, 2 in --group_names order")
+    }
+    sample_groups <- group_names[codes + 1L]
+  }
+  if (is.null(positive_class) || is.null(reference_class) ||
+    !positive_class %in% group_names || !reference_class %in% group_names ||
+    identical(positive_class, reference_class)) {
+    stop("[ERROR] The CpG report needs --positive_class and a different --reference_class")
+  }
+  unknown_groups <- setdiff(unique(sample_groups), group_names)
+  if (length(unknown_groups) > 0L) {
+    stop(paste("[ERROR] CpG report found groups that are not in --group_names:", paste(unknown_groups, collapse = ", ")))
+  }
 
   for (i in seq_along(meth_list)) {
     if (i %% 20 == 0 || i == length(meth_list)) {
@@ -1279,7 +1898,7 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector, group_names
     sample_data$meth_pct <- sample_data$numCs / (sample_data$numCs + sample_data$numTs) * 100
     sample_data$sample_id <- i
     # Multi-group support: map treatment value to group name
-    sample_data$group <- treatment_to_group[as.character(treatment_vector[i])]
+    sample_data$group <- sample_groups[i]
     all_cpg_data[[i]] <- sample_data[, c("chr", "start", "end", "meth_pct", "sample_id", "group")]
   }
 
@@ -1356,22 +1975,22 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector, group_names
       })
       names(group_stats) <- group_names
 
-      # For effect size: use first group as baseline, last group as comparison
-      meth_g1 <- meth_pct[group == group_names[1]]
-      meth_gN <- meth_pct[group == group_names[n_groups]]
-      mean_g1 <- group_stats[[1]]$mean
-      mean_gN <- group_stats[[n_groups]]$mean
-      sd_g1 <- group_stats[[1]]$sd
-      sd_gN <- group_stats[[n_groups]]$sd
+      # The CpG difference is the positive class minus the reference class.
+      # Other groups stay in the profile and are not part of this contrast.
+      meth_ref <- meth_pct[group == reference_class]
+      meth_pos <- meth_pct[group == positive_class]
+      mean_ref <- group_stats[[reference_class]]$mean
+      mean_pos <- group_stats[[positive_class]]$mean
+      sd_ref <- group_stats[[reference_class]]$sd
+      sd_pos <- group_stats[[positive_class]]$sd
 
-      effect_size <- if (!is.na(mean_g1) && !is.na(mean_gN)) mean_gN - mean_g1 else NA_real_
+      effect_size <- if (!is.na(mean_ref) && !is.na(mean_pos)) mean_pos - mean_ref else NA_real_
 
-      # Cohen's d (first vs last group)
       cohens_d <- tryCatch(
         {
-          if (length(meth_g1) > 1 && length(meth_gN) > 1 && !is.na(sd_g1) && !is.na(sd_gN)) {
-            pooled_sd <- sqrt(((length(meth_g1) - 1) * sd_g1^2 + (length(meth_gN) - 1) * sd_gN^2) /
-              (length(meth_g1) + length(meth_gN) - 2))
+          if (length(meth_ref) > 1 && length(meth_pos) > 1 && !is.na(sd_ref) && !is.na(sd_pos)) {
+            pooled_sd <- sqrt(((length(meth_ref) - 1) * sd_ref^2 + (length(meth_pos) - 1) * sd_pos^2) /
+              (length(meth_ref) + length(meth_pos) - 2))
             if (!is.na(pooled_sd) && pooled_sd > 0) effect_size / pooled_sd else NA_real_
           } else {
             NA_real_
@@ -1380,45 +1999,27 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector, group_names
         error = function(e) NA_real_
       )
 
-      # ANOVA p-value for multi-group, t-test for 2-group
       pvalue <- tryCatch(
         {
-          if (n_groups == 2) {
-            if (length(meth_g1) >= 2 && length(meth_gN) >= 2) {
-              as.numeric(t.test(meth_gN, meth_g1)$p.value)
-            } else {
-              NA_real_
-            }
+          if (length(meth_ref) >= 2 && length(meth_pos) >= 2) {
+            as.numeric(t.test(meth_pos, meth_ref)$p.value)
           } else {
-            # ANOVA for multi-group
-            valid_groups <- sapply(group_stats, function(x) x$n >= 2)
-            if (sum(valid_groups) >= 2) {
-              grp_factor <- factor(group)
-              if (length(unique(grp_factor[!is.na(meth_pct)])) >= 2) {
-                aov_result <- tryCatch(aov(meth_pct ~ grp_factor), error = function(e) NULL)
-                if (!is.null(aov_result)) summary(aov_result)[[1]][["Pr(>F)"]][1] else NA_real_
-              } else {
-                NA_real_
-              }
-            } else {
-              NA_real_
-            }
+            NA_real_
           }
         },
         error = function(e) NA_real_
       )
 
-      # Single-CpG AUC (first vs last group for simplicity)
+      # Directed AUC. Values above 0.5 mean the positive class is higher.
       auc <- tryCatch(
         {
-          if (length(meth_g1) >= 2 && length(meth_gN) >= 2) {
-            n1 <- length(meth_gN)
-            n0 <- length(meth_g1)
-            greater_count <- sum(outer(meth_gN, meth_g1, function(a, b) {
+          if (length(meth_ref) >= 2 && length(meth_pos) >= 2) {
+            n1 <- length(meth_pos)
+            n0 <- length(meth_ref)
+            greater_count <- sum(outer(meth_pos, meth_ref, function(a, b) {
               ifelse(a > b, 1, ifelse(a == b, 0.5, 0))
             }))
-            auc_val <- greater_count / (n1 * n0)
-            as.numeric(max(auc_val, 1 - auc_val))
+            as.numeric(greater_count / (n1 * n0))
           } else {
             NA_real_
           }
@@ -1551,7 +2152,7 @@ generate_cpg_manhattan <- function(cpg_stats, output_dir, plot_formats = c("jpeg
 
 #' Generate Genome-Wide Manhattan Plot for ALL DMRs
 #'
-#' Plots -log10(q-value) for all DMRs identified across all strategies.
+#' Plots -log10(q-value) for all DMRs identified from the supplied windows.
 #'
 #' @param all_dmrs_path Path to ALL_DMRs.csv file
 #' @param output_dir Directory to save the plot
@@ -1744,7 +2345,8 @@ resolve_cpg_group_colors <- function(group_names, output_dir, opt_group_colors =
     }
   }
 
-  settings_path <- file.path(output_dir, "analysis_settings.txt")
+  settings_path <- file.path(output_dir, "report", "analysis_settings.txt")
+  if (!file.exists(settings_path)) settings_path <- file.path(output_dir, "analysis_settings.txt")
   if (file.exists(settings_path)) {
     lines <- readLines(settings_path, warn = FALSE)
     idx <- grep("Group colors:", lines, fixed = TRUE)
@@ -1776,7 +2378,7 @@ resolve_cpg_group_colors <- function(group_names, output_dir, opt_group_colors =
 #' @param plot_formats Vector of output formats
 generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_dir, group_names,
                                  group_colors = NULL, plot_formats = c("jpeg"), gtf_file = NULL,
-                                 max_cpgs = 200) {
+                                 max_cpgs = 200, positive_class = NULL, reference_class = NULL) {
   # Filter data for this specific DMR - use which() for reliable filtering
   filter_idx <- which(cpg_stats$dmr_id == target_dmr_id)
   dmr_data <- cpg_stats[filter_idx, ]
@@ -1834,20 +2436,33 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
   bar_data <- do.call(rbind, bar_data_list)
   bar_data$sd[is.na(bar_data$sd)] <- 0
   bar_data$group <- factor(bar_data$group, levels = group_names)
+  bar_data$ymin <- pmax(0, bar_data$meth - bar_data$sd)
+  bar_data$ymax <- pmin(100, bar_data$meth + bar_data$sd)
+  bad_ribbon <- !is.na(bar_data$ymin) & !is.na(bar_data$ymax) & bar_data$ymin > bar_data$ymax
+  bar_data$ymin[bad_ribbon] <- bar_data$ymax[bad_ribbon]
 
-  # Difference data for bottom panel - compare first vs last group
-  mean_col_first <- paste0("meth_mean_", group_names[1])
-  mean_col_last <- paste0("meth_mean_", group_names[n_groups])
-  diff_values <- dmr_data[[mean_col_last]] - dmr_data[[mean_col_first]]
+  if (is.null(positive_class) || is.null(reference_class) ||
+    !positive_class %in% group_names || !reference_class %in% group_names) {
+    stop("[ERROR] The CpG profile difference needs --positive_class and --reference_class")
+  }
+  mean_col_pos <- paste0("meth_mean_", positive_class)
+  mean_col_ref <- paste0("meth_mean_", reference_class)
+  if (!mean_col_pos %in% names(dmr_data) || !mean_col_ref %in% names(dmr_data)) {
+    stop(paste("[ERROR] CpG table is missing the mean for", positive_class, "or", reference_class))
+  }
+  diff_values <- dmr_data[[mean_col_pos]] - dmr_data[[mean_col_ref]]
+  if (length(diff_values) != nrow(dmr_data)) {
+    stop("[ERROR] The CpG difference does not have one value per CpG")
+  }
   diff_data <- data.frame(
     cpg_num = dmr_data$cpg_num,
     cpg_label = paste0("CpG", dmr_data$cpg_num),
     diff = diff_values,
-    direction = ifelse(is.na(diff_values), "Neutral",
-      ifelse(diff_values > 0, "Hyper", "Hypo")
+    direction = ifelse(is.na(diff_values), NA_character_,
+      ifelse(diff_values > 0, "Hyper", ifelse(diff_values < 0, "Hypo", "No difference"))
     )
   )
-  diff_data <- diff_data[!is.na(diff_data$diff), ] # Remove NAs
+  diff_data <- diff_data[!is.na(diff_data$diff), ]
 
   chr <- unique(dmr_data$chr)[1]
   dmr_start <- unique(dmr_data$dmr_start)[1]
@@ -1861,7 +2476,7 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
   p_lines <- ggplot2::ggplot(bar_data, ggplot2::aes(x = cpg_num, y = meth, color = group, fill = group)) +
     # Ribbon for confidence interval (SD)
     ggplot2::geom_ribbon(
-      ggplot2::aes(ymin = pmax(0, meth - sd), ymax = pmin(100, meth + sd)),
+      ggplot2::aes(ymin = ymin, ymax = ymax),
       alpha = 0.25, color = NA
     ) +
     # Connecting lines between CpGs
@@ -1870,21 +2485,16 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
     ggplot2::geom_point(size = 1.5, shape = 21, stroke = 0.6) +
     ggplot2::scale_color_manual(values = setNames(group_colors, group_names)) +
     ggplot2::scale_fill_manual(values = setNames(group_colors, group_names)) +
-    ggplot2::scale_x_continuous(breaks = seq_len(n_cpgs), labels = seq_len(n_cpgs)) +
+    ggplot2::scale_x_continuous(
+      breaks = seq_len(n_cpgs), labels = seq_len(n_cpgs),
+      limits = c(0.5, n_cpgs + 0.5), expand = c(0.02, 0)
+    ) +
     ggplot2::scale_y_continuous(limits = c(0, 105), breaks = seq(0, 100, 25)) +
     ggplot2::labs(
-      title = paste0("DMR #", dmr_number, ": CpG methylation profile"),
-      subtitle = paste0(
-        "chr", chr, ":", format(dmr_start, big.mark = ","), "-", format(dmr_end, big.mark = ","),
-        " | ", n_cpgs, " CpGs | Mean Δ: ", mean_effect, "% | AUC: ", mean_auc
-      ),
-      x = "CpG position", y = "Methylation (%) \u00B1 SD", colour = "Group", fill = "Group"
+      x = "CpG number", y = "Methylation (%) \u00B1 SD", colour = "Group", fill = "Group"
     ) +
     theme_methylsense() +
     ggplot2::theme(
-      plot.title = ggplot2::element_text(hjust = 0.5, face = "bold", size = 12),
-      plot.subtitle = ggplot2::element_text(hjust = 0.5, size = 9, color = "gray40"),
-      legend.position = "top",
       panel.grid.minor = ggplot2::element_blank(),
       panel.background = ggplot2::element_rect(fill = "white", color = NA),
       plot.background = ggplot2::element_rect(fill = "white", color = NA),
@@ -1895,13 +2505,19 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
   p_diff <- ggplot2::ggplot(diff_data, ggplot2::aes(x = cpg_num, y = diff, fill = direction)) +
     ggplot2::geom_bar(stat = "identity", width = 0.6) +
     ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
-    ggplot2::scale_fill_manual(values = c("Hyper" = "#D73027", "Hypo" = "#4575B4")) +
-    ggplot2::scale_x_continuous(breaks = seq_len(n_cpgs), labels = paste0("", seq_len(n_cpgs))) +
-    ggplot2::labs(x = NULL, y = "Meth diff (%)", fill = NULL) +
+    ggplot2::scale_fill_manual(
+      values = c("Hyper" = "#D73027", "Hypo" = "#4575B4", "No difference" = "grey70")
+    ) +
+    ggplot2::scale_x_continuous(
+      breaks = seq_len(n_cpgs), labels = paste0("", seq_len(n_cpgs)),
+      limits = c(0.5, n_cpgs + 0.5), expand = c(0.02, 0)
+    ) +
+    ggplot2::labs(
+      x = NULL, y = "Meth diff (%)",
+      fill = paste(positive_class, "minus", reference_class)
+    ) +
     theme_methylsense() +
     ggplot2::theme(
-      legend.position = "right",
-      legend.key.size = ggplot2::unit(0.4, "cm"),
       axis.text.x = ggplot2::element_blank(),
       axis.title.y = ggplot2::element_text(size = 9),
       panel.grid.minor = ggplot2::element_blank(),
@@ -1909,17 +2525,41 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
       plot.background = ggplot2::element_rect(fill = "white", color = NA)
     )
 
+  legend_top <- ggplot2::theme(
+    legend.position = "top",
+    legend.direction = "horizontal",
+    legend.key.size = ggplot2::unit(0.45, "cm")
+  )
+  p_lines <- p_lines + legend_top
+  p_diff <- p_diff + legend_top
+  p_links <- create_genomic_ruler_plot(chr, dmr_start, dmr_end, dmr_data$start, n_cpgs, part = "links")
+  p_ruler <- create_genomic_ruler_plot(chr, dmr_start, dmr_end, dmr_data$start, n_cpgs, part = "axis")
+
   # Combine plots - optionally add gene annotation panel
   if (!is.null(gtf_file) && file.exists(gtf_file)) {
     # Parse GTF for this region
     gtf_data <- parse_gtf_region(gtf_file, chr, dmr_start, dmr_end)
     p_genes <- create_gene_track_plot(gtf_data, dmr_start, dmr_end, n_cpgs, gtf_file)
-    combined <- patchwork::wrap_plots(p_lines, p_diff, p_genes, ncol = 1, heights = c(3, 1, 0.8))
-    plot_height <- 7.5
+    combined <- patchwork::wrap_plots(p_lines, p_diff, p_links, p_genes, p_ruler,
+      ncol = 1, heights = c(3, 1, 0.35, 0.8, 0.3)
+    )
+    plot_height <- 9
   } else {
-    combined <- patchwork::wrap_plots(p_lines, p_diff, ncol = 1, heights = c(3, 1))
-    plot_height <- 6
+    combined <- patchwork::wrap_plots(p_lines, p_diff, p_links, p_ruler,
+      ncol = 1, heights = c(3, 1, 0.35, 0.3)
+    )
+    plot_height <- 7.5
   }
+  combined <- combined +
+    patchwork::plot_layout(guides = "collect") +
+    patchwork::plot_annotation(
+      title = paste0("DMR #", dmr_number, ": CpG methylation profile"),
+      subtitle = paste0(
+        "chr", chr, ":", format(dmr_start, big.mark = ","), "-", format(dmr_end, big.mark = ","),
+        " | ", n_cpgs, " CpGs | ", positive_class, " minus ", reference_class, ": ",
+        mean_effect, "% | AUC: ", mean_auc
+      )
+    )
 
   # Save
   safe_dmr_id <- gsub(":", "_", target_dmr_id)
@@ -1950,6 +2590,8 @@ export_ucsc_bed <- function(dmr_df, output_file,
     effect_vals <- as.numeric(dmr_df$effect_size)
   } else if ("meth.diff" %in% names(dmr_df)) {
     effect_vals <- as.numeric(dmr_df$meth.diff)
+  } else if ("meth_difference" %in% names(dmr_df)) {
+    effect_vals <- as.numeric(dmr_df$meth_difference)
   } else {
     effect_vals <- rep(0, nrow(dmr_df))
     log_msg("  [WARN] No effect_size column found, using 0")
@@ -2062,6 +2704,92 @@ parse_gtf_region <- function(gtf_file, chr, start, end) {
   })
 
   return(as.data.frame(gtf_overlap))
+}
+
+
+#' Genome browser style coordinate ruler for a DMR region
+#'
+#' part = "links" draws thin lines from each CpG number in the panels above
+#' to its genomic position. part = "axis" draws the chromosome ruler with a
+#' tick at each CpG and coordinates below.
+#'
+#' @param chr Chromosome name
+#' @param dmr_start,dmr_end DMR coordinates
+#' @param cpg_pos Genomic position of each plotted CpG, in plotting order
+#' @param n_cpgs Number of plotted CpGs (x axis of the panels above)
+#' @param part "links" or "axis"
+create_genomic_ruler_plot <- function(chr, dmr_start, dmr_end, cpg_pos, n_cpgs, part = c("axis", "links")) {
+  part <- match.arg(part)
+  dmr_start <- as.numeric(dmr_start)
+  dmr_end <- as.numeric(dmr_end)
+  span <- dmr_end - dmr_start
+  if (!is.finite(span) || span <= 0) span <- 1
+  to_x <- function(pos) (pos - dmr_start) / span * n_cpgs + 0.5
+
+  breaks_bp <- pretty(c(dmr_start, dmr_end), n = 6)
+  breaks_bp <- breaks_bp[breaks_bp >= dmr_start & breaks_bp <= dmr_end]
+  unit_div <- if (span >= 1e6) 1e6 else if (span >= 2000) 1e3 else 1
+  unit_name <- c("1e+06" = "Mb", "1000" = "kb", "1" = "bp")[as.character(unit_div)]
+  label_digits <- max(0, ceiling(-log10(diff(breaks_bp[1:2]) / unit_div)))
+  if (length(breaks_bp) < 2) label_digits <- 0
+  break_labels <- formatC(breaks_bp / unit_div, format = "f", digits = label_digits, big.mark = ",")
+
+  links <- data.frame(
+    x_top = seq_len(n_cpgs),
+    x_bottom = to_x(as.numeric(cpg_pos))
+  )
+
+  blank_panel <- ggplot2::theme(
+    axis.line = ggplot2::element_blank(),
+    axis.text.y = ggplot2::element_blank(),
+    axis.ticks.y = ggplot2::element_blank(),
+    panel.grid = ggplot2::element_blank(),
+    panel.background = ggplot2::element_rect(fill = "white", colour = NA),
+    plot.background = ggplot2::element_rect(fill = "white", colour = NA)
+  )
+
+  if (part == "links") {
+    return(
+      ggplot2::ggplot(links) +
+        ggplot2::geom_segment(
+          ggplot2::aes(x = x_top, xend = x_bottom, y = 1, yend = 0),
+          colour = "grey65", linewidth = 0.3
+        ) +
+        ggplot2::scale_x_continuous(limits = c(0.5, n_cpgs + 0.5), expand = c(0.02, 0)) +
+        ggplot2::scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
+        ggplot2::labs(x = NULL, y = NULL) +
+        theme_methylsense() +
+        blank_panel +
+        ggplot2::theme(
+          axis.text.x = ggplot2::element_blank(),
+          axis.ticks.x = ggplot2::element_blank(),
+          plot.margin = ggplot2::margin(0, 5.5, 0, 5.5)
+        )
+    )
+  }
+
+  ggplot2::ggplot(links) +
+    ggplot2::geom_segment(
+      ggplot2::aes(x = x_bottom, xend = x_bottom, y = 0.35, yend = 1),
+      colour = "grey35", linewidth = 0.4
+    ) +
+    ggplot2::annotate("rect", xmin = 0.5, xmax = n_cpgs + 0.5, ymin = 0.35, ymax = 0.65, fill = "grey92", colour = "#111111", linewidth = 0.3) +
+    ggplot2::scale_x_continuous(
+      breaks = to_x(breaks_bp), labels = break_labels,
+      limits = c(0.5, n_cpgs + 0.5), expand = c(0.02, 0)
+    ) +
+    ggplot2::scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
+    ggplot2::labs(
+      x = sprintf("Chromosome %s position (%s)", gsub("^chr", "", as.character(chr)), unit_name),
+      y = NULL
+    ) +
+    theme_methylsense() +
+    blank_panel +
+    ggplot2::theme(
+      axis.ticks.x = ggplot2::element_line(colour = "#111111"),
+      axis.text.x = ggplot2::element_text(size = 8),
+      axis.title.x = ggplot2::element_text(size = 9)
+    )
 }
 
 
@@ -2275,6 +3003,7 @@ create_gene_track_plot <- function(gtf_data, dmr_start, dmr_end, n_cpgs, gtf_fil
     ggplot2::theme(
       axis.text = ggplot2::element_blank(),
       axis.ticks = ggplot2::element_blank(),
+      axis.line = ggplot2::element_blank(),
       panel.grid = ggplot2::element_blank(),
       plot.subtitle = ggplot2::element_text(size = 7, color = "gray50", hjust = 0),
       panel.background = ggplot2::element_rect(fill = "white", color = NA),
@@ -2367,15 +3096,16 @@ create_gene_track_plot <- function(gtf_data, dmr_start, dmr_end, n_cpgs, gtf_fil
         "text",
         x = (r$xmin + r$xmax) / 2, y = r$y,
         label = r$display_label,
-        size = 2.2, fontface = "italic", color = "white"
+        size = 2.2, fontface = "italic", color = "#111111"
       )
     }
   }
 
   # Draw gene name labels LAST so they appear on top of all geometry
   if (nrow(genes) > 0) {
-    for (i in seq_len(nrow(genes))) {
-      g <- genes[i, ]
+    genes_labelled <- genes[!duplicated(genes$display_label), , drop = FALSE]
+    for (i in seq_len(nrow(genes_labelled))) {
+      g <- genes_labelled[i, ]
       label_x <- (g$xmin + g$xmax) / 2
       p <- p + ggplot2::annotate(
         "label",
@@ -2398,15 +3128,20 @@ generate_cpg_report <- function(meth_list, dmr_df, treatment_vector, output_dir,
                                 group_colors = NULL,
                                 top_n_dmrs = 20,
                                 plot_formats = c("jpeg"),
-                                gtf_file = NULL) {
+                                gtf_file = NULL,
+                                positive_class = NULL,
+                                reference_class = NULL) {
   log_msg("[DEBUG] Inside generate_cpg_report")
-  cpg_dir <- file.path(output_dir, "cpg_level_report")
+  cpg_dir <- file.path(output_dir, "methylation_at_each_cpg")
   if (!dir.exists(cpg_dir)) dir.create(cpg_dir, recursive = TRUE)
 
   dmr_plots_dir <- file.path(cpg_dir, "dmr_cpg_plots")
   if (!dir.exists(dmr_plots_dir)) dir.create(dmr_plots_dir, recursive = TRUE)
 
-  cpg_stats <- extract_cpg_details(meth_list, dmr_df, treatment_vector, group_names)
+  cpg_stats <- extract_cpg_details(
+    meth_list, dmr_df, treatment_vector, group_names,
+    positive_class = positive_class, reference_class = reference_class
+  )
 
   if (is.null(cpg_stats)) {
     log_msg("[ERROR] Failed to extract CpG details")
@@ -2417,7 +3152,7 @@ generate_cpg_report <- function(meth_list, dmr_df, treatment_vector, output_dir,
   generate_cpg_manhattan(cpg_stats, cpg_dir, plot_formats)
 
   # Get unique DMR IDs
-  unique_dmr_ids <- unique(cpg_stats$dmr_id)
+  unique_dmr_ids <- unique(cpg_stats$dmr_id[order(cpg_stats$dmr_number)])
   log_msg(paste("[CpG] Found", length(unique_dmr_ids), "unique DMRs with CpG data"))
   log_msg(paste("[CpG] Generating methylation plots for top", min(top_n_dmrs, length(unique_dmr_ids)), "DMRs..."))
 
@@ -2429,10 +3164,17 @@ generate_cpg_report <- function(meth_list, dmr_df, treatment_vector, output_dir,
     }
     tryCatch(
       {
-        generate_cpg_barplot(cpg_stats, dmr_ids[i], i, dmr_plots_dir, group_names, group_colors, plot_formats, gtf_file)
+        generate_cpg_barplot(
+          cpg_stats, dmr_ids[i], i, dmr_plots_dir, group_names, group_colors,
+          plot_formats, gtf_file, positive_class = positive_class,
+          reference_class = reference_class
+        )
       },
       error = function(e) {
-        log_msg(paste("[WARN] Failed to generate plot for DMR", i, "(", dmr_ids[i], "):", conditionMessage(e)))
+        log_msg(paste(
+          "[WARN] CpG plot", i, "failed:", conditionMessage(e),
+          "| DMR", dmr_ids[i]
+        ))
         log_msg("[INFO] Continuing with remaining DMRs...")
       }
     )
@@ -2453,6 +3195,83 @@ generate_cpg_report <- function(meth_list, dmr_df, treatment_vector, output_dir,
 # ==============================================================================
 # FINAL ANALYSIS REPORT GENERATION
 # ==============================================================================
+
+fmt_pct_ci <- function(mean_val, lo, hi) {
+  if (length(mean_val) != 1 || is.na(mean_val)) {
+    return("NA")
+  }
+  if (length(lo) != 1 || length(hi) != 1 || is.na(lo) || is.na(hi)) {
+    return(sprintf("%.1f%%", mean_val * 100))
+  }
+  sprintf("%.1f%% (%.1f–%.1f)", mean_val * 100, max(0, lo) * 100, min(1, hi) * 100)
+}
+
+report_metric <- function(row, name) {
+  if (!name %in% names(row)) {
+    return(NA_real_)
+  }
+  value <- row[[name]]
+  if (length(value) != 1 || is.na(value)) {
+    return(NA_real_)
+  }
+  as.numeric(value)
+}
+
+headline_metrics <- function(row, use_nested) {
+  if (use_nested) {
+    sens <- report_metric(row, "nested_cv_mean_pos_class_sensitivity")
+    if (!is.na(sens)) {
+      return(list(
+        case = TRUE,
+        sens = sens,
+        spec = report_metric(row, "nested_cv_mean_pos_class_specificity"),
+        sens_lo = report_metric(row, "nested_cv_pos_class_sensitivity_95ci_lower"),
+        sens_hi = report_metric(row, "nested_cv_pos_class_sensitivity_95ci_upper"),
+        spec_lo = report_metric(row, "nested_cv_pos_class_specificity_95ci_lower"),
+        spec_hi = report_metric(row, "nested_cv_pos_class_specificity_95ci_upper"),
+        acc = report_metric(row, "nested_cv_mean_accuracy"),
+        acc_lo = report_metric(row, "nested_cv_95ci_lower"),
+        acc_hi = report_metric(row, "nested_cv_95ci_upper"),
+        auc = report_metric(row, "nested_cv_mean_auc")
+      ))
+    }
+    return(list(
+      case = FALSE,
+      sens = report_metric(row, "nested_cv_mean_sensitivity"),
+      spec = report_metric(row, "nested_cv_mean_specificity"),
+      sens_lo = NA_real_, sens_hi = NA_real_, spec_lo = NA_real_, spec_hi = NA_real_,
+      acc = report_metric(row, "nested_cv_mean_accuracy"),
+      acc_lo = report_metric(row, "nested_cv_95ci_lower"),
+      acc_hi = report_metric(row, "nested_cv_95ci_upper"),
+      auc = report_metric(row, "nested_cv_mean_auc")
+    ))
+  }
+  sens <- report_metric(row, "cv_mean_pos_class_sensitivity")
+  if (!is.na(sens)) {
+    return(list(
+      case = TRUE,
+      sens = sens,
+      spec = report_metric(row, "cv_mean_pos_class_specificity"),
+      sens_lo = report_metric(row, "cv_pos_class_sensitivity_95ci_lower"),
+      sens_hi = report_metric(row, "cv_pos_class_sensitivity_95ci_upper"),
+      spec_lo = report_metric(row, "cv_pos_class_specificity_95ci_lower"),
+      spec_hi = report_metric(row, "cv_pos_class_specificity_95ci_upper"),
+      acc = report_metric(row, "cv_mean_accuracy"),
+      acc_lo = report_metric(row, "cv_95ci_lower"),
+      acc_hi = report_metric(row, "cv_95ci_upper"),
+      auc = report_metric(row, "cv_mean_auc")
+    ))
+  }
+  list(
+    case = FALSE,
+    sens = report_metric(row, "mean_sensitivity"),
+    spec = report_metric(row, "mean_specificity"),
+    sens_lo = NA_real_, sens_hi = NA_real_, spec_lo = NA_real_, spec_hi = NA_real_,
+    acc = report_metric(row, "accuracy"),
+    acc_lo = NA_real_, acc_hi = NA_real_,
+    auc = report_metric(row, "auc")
+  )
+}
 
 generate_final_analysis_report <- function(summary_csv_path, output_dir) {
   if (!file.exists(summary_csv_path)) {
@@ -2485,13 +3304,39 @@ generate_final_analysis_report <- function(summary_csv_path, output_dir) {
     use_nested <- TRUE
   }
 
-  # Calculate composite score for ranking
-  # Priority: Sensitivity (40%) + Specificity (40%) + Accuracy (20%)
-  if (use_nested) {
+  # Rank on case sensitivity and case specificity when a positive class was set.
+  # Otherwise rank on the mean of the class-wise values.
+  use_case <- use_nested &&
+    "nested_cv_mean_pos_class_sensitivity" %in% names(nested_results) &&
+    any(!is.na(nested_results$nested_cv_mean_pos_class_sensitivity))
+  use_case_cv <- !use_nested &&
+    "cv_mean_pos_class_sensitivity" %in% names(nested_results) &&
+    any(!is.na(nested_results$cv_mean_pos_class_sensitivity))
+  if (use_nested && use_case) {
+    sens_for_rank <- nested_results$nested_cv_mean_pos_class_sensitivity
+    spec_for_rank <- nested_results$nested_cv_mean_pos_class_specificity
+    missing_sens <- is.na(sens_for_rank)
+    missing_spec <- is.na(spec_for_rank)
+    sens_for_rank[missing_sens] <- nested_results$nested_cv_mean_sensitivity[missing_sens]
+    spec_for_rank[missing_spec] <- nested_results$nested_cv_mean_specificity[missing_spec]
+    nested_results$composite_score <- (
+      0.4 * sens_for_rank +
+        0.4 * spec_for_rank +
+        0.2 * nested_results$nested_cv_mean_accuracy
+    )
+    nested_results <- nested_results[order(-nested_results$composite_score), ]
+  } else if (use_nested) {
     nested_results$composite_score <- (
       0.4 * nested_results$nested_cv_mean_sensitivity +
         0.4 * nested_results$nested_cv_mean_specificity +
         0.2 * nested_results$nested_cv_mean_accuracy
+    )
+    nested_results <- nested_results[order(-nested_results$composite_score), ]
+  } else if (use_case_cv) {
+    nested_results$composite_score <- (
+      0.4 * nested_results$cv_mean_pos_class_sensitivity +
+        0.4 * nested_results$cv_mean_pos_class_specificity +
+        0.2 * nested_results$cv_mean_accuracy
     )
     nested_results <- nested_results[order(-nested_results$composite_score), ]
   } else {
@@ -2503,16 +3348,31 @@ generate_final_analysis_report <- function(summary_csv_path, output_dir) {
   top10 <- head(nested_results, 10)
   best <- nested_results[1, ]
 
+  multi_region <- "region" %in% names(results) && length(unique(results$region)) > 1
+  window_label <- function(region) {
+    w <- regmatches(region, regexpr("[0-9]+bp", region))
+    if (length(w) == 1) w else as.character(region)
+  }
+  window_cell <- function(r) if (multi_region) paste0(" ", window_label(r$region), " |") else ""
+  window_head <- if (multi_region) " Window |" else ""
+  window_rule <- if (multi_region) "--------|" else ""
+  best_label <- if (multi_region) sprintf("%s with %d markers, %s windows", best$model, best$markers, window_label(best$region)) else sprintf("%s with %d markers", best$model, best$markers)
+
   # ===========================================================================
   # GENERATE MARKDOWN REPORT
   # ===========================================================================
 
   md_file <- file.path(output_dir, "ANALYSIS_REPORT.md")
+  if (basename(output_dir) != "report") {
+    md_file <- file.path(output_dir, "report", "ANALYSIS_REPORT.md")
+  }
   md <- c()
 
   # Header
   md <- c(md, "# MethylSense Analysis Report")
   md <- c(md, "")
+  md <- c(md, paste0("**MethylSense:** ", METHYLSENSE_VERSION, " (", METHYLSENSE_VERSION_DATE, ")"))
+  md <- c(md, paste0("**Analysis script:** ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")"))
   md <- c(md, paste0("**Generated:** ", format(Sys.time(), "%d %B %Y at %H:%M %Z")))
   md <- c(md, "")
   md <- c(md, "---")
@@ -2522,71 +3382,105 @@ generate_final_analysis_report <- function(summary_csv_path, output_dir) {
   md <- c(md, "## Executive Summary")
   md <- c(md, "")
   md <- c(md, sprintf("- **Total models tested:** %d", nrow(results)))
-  md <- c(md, sprintf("- **Genomic region:** %s", unique(results$region)[1]))
+  if (multi_region) {
+    md <- c(md, sprintf("- **Window sets:** %s", paste(unique(results$region), collapse = ", ")))
+  } else {
+    md <- c(md, sprintf("- **Genomic region:** %s", unique(results$region)[1]))
+  }
   if (use_nested) {
     md <- c(md, sprintf("- **Models with nested CV:** %d", sum(!is.na(results$nested_cv_mean_accuracy))))
   }
-  md <- c(md, sprintf("- **Best performing model:** %s with %d markers", best$model, best$markers))
+  md <- c(md, sprintf("- **Best performing model:** %s", best_label))
+  if ("noleak_nested_cv_mean_accuracy" %in% names(best) && !is.na(best$noleak_nested_cv_mean_accuracy)) {
+    md <- c(md, sprintf(
+      "- **Marker-selection check:** %.1f%% nested CV accuracy when markers are chosen inside each training set, against %.1f%% when markers are chosen from all animals",
+      best$noleak_nested_cv_mean_accuracy * 100,
+      best$nested_cv_mean_accuracy * 100
+    ))
+  } else if ("noleak_cv_mean_accuracy" %in% names(best) && !is.na(best$noleak_cv_mean_accuracy)) {
+    md <- c(md, sprintf(
+      "- **Marker-selection check:** %.1f%% cross-validation accuracy when markers are chosen inside each training set, against %.1f%% when markers are chosen from all animals",
+      best$noleak_cv_mean_accuracy * 100,
+      best$cv_mean_accuracy * 100
+    ))
+  }
   md <- c(md, "")
 
   # Recommended Model
   md <- c(md, "## Recommended Model")
   md <- c(md, "")
-  md <- c(md, sprintf("### %s (%d markers)", best$model, best$markers))
+  md <- c(md, if (multi_region) {
+    sprintf("### %s (%d markers, %s windows)", best$model, best$markers, window_label(best$region))
+  } else {
+    sprintf("### %s (%d markers)", best$model, best$markers)
+  })
   md <- c(md, "")
 
-  if (use_nested) {
-    md <- c(md, "**Nested Cross-Validation Performance (Unbiased Estimates):**")
-    md <- c(md, "")
-    md <- c(md, sprintf(
-      "- **Sensitivity:** %.1f%% (95%% CI: %.1f%%–%.1f%%)",
-      best$nested_cv_mean_sensitivity * 100,
-      (best$nested_cv_mean_sensitivity - 1.96 * best$nested_cv_sd_accuracy / sqrt(10)) * 100,
-      (best$nested_cv_mean_sensitivity + 1.96 * best$nested_cv_sd_accuracy / sqrt(10)) * 100
-    ))
-    md <- c(md, sprintf(
-      "- **Specificity:** %.1f%% (95%% CI: %.1f%%–%.1f%%)",
-      best$nested_cv_mean_specificity * 100,
-      (best$nested_cv_mean_specificity - 1.96 * best$nested_cv_sd_accuracy / sqrt(10)) * 100,
-      (best$nested_cv_mean_specificity + 1.96 * best$nested_cv_sd_accuracy / sqrt(10)) * 100
-    ))
-    md <- c(md, sprintf(
-      "- **Accuracy:** %.1f%% (95%% CI: %.1f%%–%.1f%%)",
-      best$nested_cv_mean_accuracy * 100,
-      best$nested_cv_95ci_lower * 100,
-      best$nested_cv_95ci_upper * 100
-    ))
-    md <- c(md, sprintf("- **AUC:** %.3f", best$nested_cv_mean_auc))
+  best_metrics <- headline_metrics(best, use_nested)
+  pos_label <- if ("positive_class" %in% names(best) && !is.na(best$positive_class[1]) && nzchar(as.character(best$positive_class[1]))) {
+    as.character(best$positive_class[1])
   } else {
-    md <- c(md, "**Cross-Validation Performance:**")
+    "the positive class"
+  }
+  has_marker_check <- ("noleak_nested_cv_mean_accuracy" %in% names(results) && any(!is.na(results$noleak_nested_cv_mean_accuracy))) ||
+    ("noleak_cv_mean_accuracy" %in% names(results) && any(!is.na(results$noleak_cv_mean_accuracy)))
+
+  if (use_nested) {
+    md <- c(md, "**Nested cross-validation:**")
     md <- c(md, "")
-    md <- c(md, sprintf("- **Accuracy:** %.1f%%", best$accuracy * 100))
-    md <- c(md, sprintf("- **AUC:** %.3f", best$auc))
-    md <- c(md, sprintf("- **Sensitivity:** %.1f%%", best$mean_sensitivity * 100))
-    md <- c(md, sprintf("- **Specificity:** %.1f%%", best$mean_specificity * 100))
+    if (has_marker_check) {
+      md <- c(md, "The folds tune the model and then score the held-out animals. Markers were selected once, from every animal, before those folds were made. The marker-selection check below repeats the differential test inside each training set.")
+    } else {
+      md <- c(md, "The folds tune the model and then score the held-out animals. Markers were selected once, from every animal, before those folds were made.")
+    }
+    md <- c(md, "")
+  } else {
+    md <- c(md, "**Cross-validation:**")
+    md <- c(md, "")
+  }
+  if (best_metrics$case) {
+    md <- c(md, sprintf("- **Case sensitivity (%s):** %s", pos_label, fmt_pct_ci(best_metrics$sens, best_metrics$sens_lo, best_metrics$sens_hi)))
+    md <- c(md, sprintf("- **Case specificity (%s):** %s", pos_label, fmt_pct_ci(best_metrics$spec, best_metrics$spec_lo, best_metrics$spec_hi)))
+  } else {
+    md <- c(md, sprintf("- **Mean class sensitivity:** %s", fmt_pct_ci(best_metrics$sens, best_metrics$sens_lo, best_metrics$sens_hi)))
+    md <- c(md, sprintf("- **Mean class specificity:** %s", fmt_pct_ci(best_metrics$spec, best_metrics$spec_lo, best_metrics$spec_hi)))
+    md <- c(md, "- Case sensitivity is the recall of one named group. Set `--positive_class` to make that the headline number.")
+  }
+  md <- c(md, sprintf("- **Accuracy:** %s", fmt_pct_ci(best_metrics$acc, best_metrics$acc_lo, best_metrics$acc_hi)))
+  if (!is.na(best_metrics$auc)) {
+    md <- c(md, sprintf("- **AUC:** %.3f", best_metrics$auc))
   }
   md <- c(md, "")
 
   # Justification
   md <- c(md, "**Justification:**")
   md <- c(md, "")
+  if (best_metrics$case) {
+    md <- c(md, sprintf(
+      "This model was selected on case sensitivity (%.1f%%) and case specificity (%.1f%%) for %s, ",
+      best_metrics$sens * 100,
+      best_metrics$spec * 100,
+      pos_label
+    ))
+  } else {
+    md <- c(md, sprintf(
+      "This model was selected on the mean of the class recalls (%.1f%%) and the mean of the class specificities (%.1f%%), ",
+      best_metrics$sens * 100,
+      best_metrics$spec * 100
+    ))
+  }
   md <- c(md, sprintf(
-    "This model was selected based on optimal balance of sensitivity (%.1f%%) and specificity (%.1f%%), ",
-    if (use_nested) best$nested_cv_mean_sensitivity * 100 else best$mean_sensitivity * 100,
-    if (use_nested) best$nested_cv_mean_specificity * 100 else best$mean_specificity * 100
-  ))
-  md <- c(md, sprintf(
-    "combined with strong overall accuracy (%.1f%%). ",
-    if (use_nested) best$nested_cv_mean_accuracy * 100 else best$accuracy * 100
+    "with overall accuracy %.1f%%. ",
+    best_metrics$acc * 100
   ))
 
   if (use_nested && !is.na(best$cv_optimism_bias)) {
     if (abs(best$cv_optimism_bias) < 0.02) {
-      md <- c(md, "The low optimism bias (<2%) indicates robust generalisation performance.")
+      md <- c(md, "Regular and nested accuracy differ by less than 2 percentage points.")
     } else if (abs(best$cv_optimism_bias) < 0.05) {
-      md <- c(md, "Moderate optimism bias detected; nested CV estimates are recommended for publication.")
+      md <- c(md, "Regular and nested accuracy differ by less than 5 percentage points.")
     } else {
-      md <- c(md, "Significant optimism bias (>5%) detected; nested CV provides unbiased performance estimates.")
+      md <- c(md, "Regular and nested accuracy differ by more than 5 percentage points. Nested CV is the model-tuning estimate.")
     }
   }
 
@@ -2597,75 +3491,124 @@ generate_final_analysis_report <- function(summary_csv_path, output_dir) {
   # Top 10 Models
   md <- c(md, "## Top 10 Models by Performance")
   md <- c(md, "")
+  sens_header <- if (best_metrics$case) "Case sensitivity" else "Mean class sensitivity"
+  spec_header <- if (best_metrics$case) "Case specificity" else "Mean class specificity"
+  md <- c(md, sprintf("| Rank | Model |%s Markers | %s | %s | Accuracy | AUC |", window_head, sens_header, spec_header))
+  md <- c(md, paste0("|------|-------|", window_rule, "---------|-------------|-------------|----------|-----|"))
 
-  if (use_nested) {
-    md <- c(md, "| Rank | Model | Markers | Sensitivity | Specificity | Accuracy | AUC |")
-    md <- c(md, "|------|-------|---------|-------------|-------------|----------|-----|")
-
-    for (i in 1:nrow(top10)) {
-      r <- top10[i, ]
-      md <- c(md, sprintf(
-        "| %d | %s | %d | %.1f%% (%.1f–%.1f) | %.1f%% (%.1f–%.1f) | %.1f%% (%.1f–%.1f) | %.3f |",
-        i,
-        r$model,
-        r$markers,
-        r$nested_cv_mean_sensitivity * 100,
-        (r$nested_cv_mean_sensitivity - 1.96 * r$nested_cv_sd_accuracy / sqrt(10)) * 100,
-        (r$nested_cv_mean_sensitivity + 1.96 * r$nested_cv_sd_accuracy / sqrt(10)) * 100,
-        r$nested_cv_mean_specificity * 100,
-        (r$nested_cv_mean_specificity - 1.96 * r$nested_cv_sd_accuracy / sqrt(10)) * 100,
-        (r$nested_cv_mean_specificity + 1.96 * r$nested_cv_sd_accuracy / sqrt(10)) * 100,
-        r$nested_cv_mean_accuracy * 100,
-        r$nested_cv_95ci_lower * 100,
-        r$nested_cv_95ci_upper * 100,
-        r$nested_cv_mean_auc
-      ))
-    }
-  } else {
-    md <- c(md, "| Rank | Model | Markers | Sensitivity | Specificity | Accuracy | AUC |")
-    md <- c(md, "|------|-------|---------|-------------|-------------|----------|-----|")
-
-    for (i in 1:nrow(top10)) {
-      r <- top10[i, ]
-      md <- c(md, sprintf(
-        "| %d | %s | %d | %.1f%% | %.1f%% | %.1f%% | %.3f |",
-        i, r$model, r$markers,
-        r$mean_sensitivity * 100,
-        r$mean_specificity * 100,
-        r$accuracy * 100,
-        r$auc
-      ))
-    }
+  for (i in seq_len(nrow(top10))) {
+    r <- top10[i, ]
+    m <- headline_metrics(r, use_nested)
+    md <- c(md, sprintf(
+      "| %d | %s |%s %d | %s | %s | %s | %.3f |",
+      i,
+      r$model,
+      window_cell(r),
+      r$markers,
+      fmt_pct_ci(m$sens, m$sens_lo, m$sens_hi),
+      fmt_pct_ci(m$spec, m$spec_lo, m$spec_hi),
+      fmt_pct_ci(m$acc, m$acc_lo, m$acc_hi),
+      if (is.na(m$auc)) 0 else m$auc
+    ))
   }
 
   md <- c(md, "")
-  md <- c(md, "*Values shown with 95% confidence intervals where available.*")
+  if (best_metrics$case) {
+    md <- c(md, sprintf(
+      "*Case sensitivity and case specificity are the recall and specificity of %s. Intervals are the t interval of the fold scores.*",
+      pos_label
+    ))
+  } else {
+    md <- c(md, "*Sensitivity and specificity here are the mean of the class-wise values. Intervals are shown when the fold scores were saved.*")
+  }
   md <- c(md, "")
   md <- c(md, "---")
   md <- c(md, "")
 
+  noleak_nested <- "noleak_nested_cv_mean_accuracy" %in% names(results) &&
+    any(!is.na(results$noleak_nested_cv_mean_accuracy))
+  noleak_regular <- "noleak_cv_mean_accuracy" %in% names(results) &&
+    any(!is.na(results$noleak_cv_mean_accuracy))
+  if (noleak_nested || noleak_regular) {
+    md <- c(md, "## Marker-selection check")
+    md <- c(md, "")
+    md <- c(md, "The cross-validation above chooses the markers once, from every animal. This check repeats the differential methylation test inside each training set and scores only the animals left out of that set. The saved model still uses the all-animal marker list. A gap above zero means the all-animal accuracy is higher. Shared markers is the share of each training-set panel that also appears in the all-animal panel of the same size.")
+    md <- c(md, "")
+    md <- c(md, "The marker coordinates for every training set are in `../marker_selection_check/`.")
+    md <- c(md, "")
+    md <- c(md, sprintf("| Model |%s Markers | All-animal accuracy | Training-set markers | Gap | Shared markers |", window_head))
+    md <- c(md, paste0("|------|", window_rule, "---------|---------------------|----------------------|-----|----------------|"))
+    check_rows <- if (noleak_nested) {
+      top10[!is.na(top10$noleak_nested_cv_mean_accuracy), , drop = FALSE]
+    } else {
+      top10[!is.na(top10$noleak_cv_mean_accuracy), , drop = FALSE]
+    }
+    if (nrow(check_rows) == 0) {
+      check_rows <- if (noleak_nested) {
+        results[!is.na(results$noleak_nested_cv_mean_accuracy), , drop = FALSE]
+      } else {
+        results[!is.na(results$noleak_cv_mean_accuracy), , drop = FALSE]
+      }
+      check_rows <- head(check_rows, 10)
+    }
+    for (i in seq_len(nrow(check_rows))) {
+      r <- check_rows[i, ]
+      if (noleak_nested) {
+        all_acc <- r$nested_cv_mean_accuracy
+        check_acc <- r$noleak_nested_cv_mean_accuracy
+        gap <- r$noleak_nested_cv_gap
+        shared <- r$noleak_nested_marker_overlap
+      } else {
+        all_acc <- r$cv_mean_accuracy
+        check_acc <- r$noleak_cv_mean_accuracy
+        gap <- r$noleak_cv_gap
+        shared <- r$noleak_cv_marker_overlap
+      }
+      md <- c(md, sprintf(
+        "| %s |%s %d | %.1f%% | %.1f%% | %+.1f | %.1f%% |",
+        r$model,
+        window_cell(r),
+        r$markers,
+        all_acc * 100,
+        check_acc * 100,
+        gap * 100,
+        shared * 100
+      ))
+    }
+    md <- c(md, "")
+    md <- c(md, "Gap is in percentage points. Shared markers is a percent of the training-set panel.")
+    md <- c(md, "")
+    md <- c(md, "---")
+    md <- c(md, "")
+  }
+
   # Complete Results Table
   md <- c(md, "## Complete Model Comparison")
   md <- c(md, "")
-  md <- c(md, sprintf("Full results for all %d models tested are available in `analysis_summary.csv`.", nrow(results)))
+  md <- c(md, sprintf("Full results for all %d models tested are in `analysis_summary.csv` beside this report.", nrow(results)))
   md <- c(md, "")
 
   # Model Selection Rationale
   md <- c(md, "## Model Selection Rationale")
   md <- c(md, "")
-  md <- c(md, "Models were ranked using a composite score prioritising:")
+  md <- c(md, "Models were ranked using a composite score:")
   md <- c(md, "")
-  md <- c(md, "1. **Sensitivity** (40% weight) - Critical for detecting positive cases")
-  md <- c(md, "2. **Specificity** (40% weight) - Important for minimising false positives")
-  md <- c(md, "3. **Accuracy** (20% weight) - Overall correctness")
+  if (best_metrics$case) {
+    md <- c(md, sprintf("1. **Case sensitivity** for %s (40%% weight)", pos_label))
+    md <- c(md, sprintf("2. **Case specificity** for %s (40%% weight)", pos_label))
+  } else {
+    md <- c(md, "1. **Mean class sensitivity** (40% weight)")
+    md <- c(md, "2. **Mean class specificity** (40% weight)")
+  }
+  md <- c(md, "3. **Accuracy** (20% weight)")
   md <- c(md, "")
 
   if (use_nested) {
-    md <- c(md, "**Cross-Validation Strategy:**")
+    md <- c(md, "**Cross-validation:**")
     md <- c(md, "")
-    md <- c(md, "- **Nested CV** provides unbiased performance estimates suitable for publication")
-    md <- c(md, "- **Regular CV** was used for model comparison and development")
-    md <- c(md, "- Optimism bias quantified as the difference between regular and nested CV")
+    md <- c(md, "- Nested CV retunes the model inside each training set and scores the held-out animals")
+    md <- c(md, "- The marker list in the saved model was chosen from every animal")
+    md <- c(md, "- The difference between regular and nested accuracy is reported as the optimism gap for model tuning")
     md <- c(md, "")
   }
 
@@ -2681,15 +3624,25 @@ generate_final_analysis_report <- function(summary_csv_path, output_dir) {
   md <- c(md, sprintf("- **Training Samples:** %d", best$train_samples))
   md <- c(md, sprintf("- **Test Samples:** %d", best$test_samples))
   if (use_nested) {
-    md <- c(md, "- **Cross-Validation:** 10-fold nested CV with 5 repeats")
-  } else {
-    md <- c(md, "- **Cross-Validation:** 10-fold CV with 5 repeats")
+    md <- c(md, sprintf(
+      "- **Cross-validation:** nested CV with %s outer folds, repeated %s time(s). Markers were chosen once, from every animal.",
+      if (exists("opt") && !is.null(opt$cv_repeats)) opt$cv_repeats else "the chosen",
+      if (exists("opt") && !is.null(opt$nested_cv_repeats)) opt$nested_cv_repeats else "the chosen"
+    ))
+  } else if (exists("opt") && !is.null(opt$cv_repeats) && opt$cv_repeats > 0) {
+    md <- c(md, sprintf(
+      "- **Cross-validation:** %s repeats. Markers were chosen once, from every animal.",
+      opt$cv_repeats
+    ))
+  }
+  if ("noleak_nested_cv_mean_accuracy" %in% names(results) || "noleak_cv_mean_accuracy" %in% names(results)) {
+    md <- c(md, "- **Marker-selection check:** differential test repeated inside each training set")
   }
   md <- c(md, sprintf("- **Analysis Date:** %s", format(Sys.time(), "%d %B %Y")))
   md <- c(md, "")
   md <- c(md, "---")
   md <- c(md, "")
-  md <- c(md, "*Report generated by MethylSense v5.2.0 (Public Release)*")
+  md <- c(md, paste0("*Report generated by MethylSense ", METHYLSENSE_VERSION, ", analysis script ", SCRIPT_VERSION, "*"))
   md <- c(md, "")
 
   # Write Markdown
@@ -2700,7 +3653,7 @@ generate_final_analysis_report <- function(summary_csv_path, output_dir) {
   # GENERATE HTML REPORT
   # ===========================================================================
 
-  html_file <- file.path(output_dir, "ANALYSIS_REPORT.html")
+  html_file <- file.path(dirname(md_file), "ANALYSIS_REPORT.html")
 
   # Convert markdown to HTML with professional styling
   html <- c("<!DOCTYPE html>")
@@ -2872,8 +3825,12 @@ option_list <- list(
     help = "Output directory for models"
   ),
   make_option(c("--qval"),
-    type = "double", default = 0.05,
-    help = "Q-value threshold [default: %default]"
+    type = "double", default = 0.05, dest = "qval",
+    help = "Q-value threshold for DMR significance. --qvalue_threshold sets the same value. A region is kept when q-value < threshold [default: %default]"
+  ),
+  make_option(c("--qvalue_threshold"),
+    type = "double", default = 0.05, dest = "qvalue_threshold",
+    help = "Same q-value threshold as --qval. If both are set, the later one is used [default: %default]"
   ),
   make_option(c("--marker_range"),
     type = "character", default = "2:50",
@@ -2897,7 +3854,7 @@ option_list <- list(
   ),
   make_option(c("--min_coverage"),
     type = "integer", default = 10,
-    help = "Minimum coverage per region"
+    help = "Minimum number of covered bases required inside a window [default: %default]"
   ),
   make_option(c("--min_samples_per_region"),
     type = "double", default = 1.0,
@@ -2929,6 +3886,14 @@ option_list <- list(
     type = "integer", default = 300,
     help = "Plot resolution in DPI (dots per inch) [default: 300]"
   ),
+  make_option(c("--plot_style"),
+    type = "character", default = "nature",
+    help = "Figure layout: nature (default), clean, prism, bmj, or minimal"
+  ),
+  make_option(c("--plot_engine"),
+    type = "character", default = "auto",
+    help = "Figure drawing: auto (Python when matplotlib is available, otherwise R), python, or r [default: auto]"
+  ),
 
   # OTHER OPTIONS
   make_option(c("--dryrun"),
@@ -2936,8 +3901,8 @@ option_list <- list(
     help = "Preview only"
   ),
   make_option(c("--verbose"),
-    action = "store_true", default = TRUE,
-    help = "Verbose output"
+    action = "store_true", default = FALSE,
+    help = "Print the full log on screen. The default screen is a short progress view, and the full text is always written to run_log.txt [default: %default]"
   ),
   make_option(c("--debug"),
     action = "store_true", default = FALSE,
@@ -2960,6 +3925,10 @@ option_list <- list(
   make_option(c("--nested_cv_repeats"),
     type = "integer", default = 1,
     help = "Number of times to repeat the entire nested k-fold CV (default: 1). Each repetition uses a different seed for fold partitioning. For publication: use 5."
+  ),
+  make_option(c("--no_leakage"),
+    action = "store_true", default = FALSE,
+    help = "Also score each CV fold with markers chosen from that fold's training animals only. The usual all-animal marker list is still reported [default: %default]"
   ),
 
   # CPG-LEVEL REPORT OPTIONS
@@ -2985,9 +3954,9 @@ option_list <- list(
   ),
 
   # ADD THESE LINES AFTER THE EXISTING make_option() ENTRIES:
-  make_option(c("--qvalue_threshold"),
-    type = "double", default = 0.05,
-    help = "Q-value threshold for DMR significance [default: %default]"
+  make_option(c("--overdispersion"),
+    type = "character", default = "none",
+    help = "DMR overdispersion correction passed to calculateDiffMeth: none, MN, or shrinkMN. none is the binomial test [default: %default]"
   ),
   make_option(c("--hyper_threshold"),
     type = "double", default = 5.0,
@@ -2995,7 +3964,7 @@ option_list <- list(
   ),
   make_option(c("--hypo_threshold"),
     type = "double", default = -2.0,
-    help = "Minimum methylation difference for hypomethylation (%) [default: %default]"
+    help = "Maximum percent methylation difference for a hypomethylated region. A region passes when meth.diff is at or below this value [default: %default]"
   ),
   make_option(c("--disable_meth_filter"),
     action = "store_true", default = FALSE,
@@ -3017,7 +3986,15 @@ option_list <- list(
   ),
   make_option(c("--positive_class"),
     type = "character", default = NULL,
-    help = "Which group to treat as positive class for ROC (must match one of --group_names)"
+    help = "Required. The case group. The difference is this group minus --reference_class. The run stops if this is omitted"
+  ),
+  make_option(c("--reference_class"),
+    type = "character", default = NULL,
+    help = "Required. The control group. The q-value and the sign both use --positive_class minus this group. Stored as negative_class in the marker file. The run stops if this is omitted"
+  ),
+  make_option(c("--omnibus"),
+    action = "store_true", default = FALSE,
+    help = "Select DMRs with an any-group test. The q-value asks whether any group differs, with degrees of freedom equal to the number of groups minus one. The methylation difference is the highest group mean minus the lowest. The classifier still uses --positive_class. Off by default"
   ),
   make_option(c("--treatment_mapping"),
     type = "character", default = NULL,
@@ -3041,8 +4018,56 @@ option_list <- list(
   )
 )
 
-# Parse options
-opt <- parse_args(OptionParser(option_list = option_list))
+# On/off switches are stored as logical values so a launcher can pass
+# --verbose FALSE and --filter_standard_chroms TRUE. A bare switch still means TRUE.
+for (i in seq_along(option_list)) {
+  if (identical(option_list[[i]]@action, "store_true")) {
+    option_list[[i]]@action <- "store"
+    option_list[[i]]@type <- "logical"
+    if (length(option_list[[i]]@metavar) == 0L) {
+      option_list[[i]]@metavar <- "TRUE/FALSE"
+    }
+  }
+}
+switch_tokens <- unlist(lapply(option_list, function(opti) {
+  if (identical(opti@type, "logical")) c(opti@short_flag, opti@long_flag) else character()
+}), use.names = FALSE)
+switch_tokens <- switch_tokens[!is.na(switch_tokens) & nzchar(switch_tokens)]
+
+normalize_switch_args <- function(args, flags) {
+  if (length(args) == 0L) return(args)
+  is_bool <- function(x) tolower(x) %in% c("true", "false", "t", "f")
+  as_bool <- function(x) if (tolower(x) %in% c("true", "t")) "TRUE" else "FALSE"
+  out <- character()
+  i <- 1L
+  while (i <= length(args)) {
+    token <- args[[i]]
+    name <- token
+    inline <- NULL
+    if (grepl("=", token, fixed = TRUE)) {
+      name <- sub("=.*", "", token)
+      inline <- sub("^[^=]*=", "", token)
+    }
+    if (name %in% flags) {
+      if (!is.null(inline)) {
+        out <- c(out, name, as_bool(inline))
+        i <- i + 1L
+      } else if (i < length(args) && is_bool(args[[i + 1L]])) {
+        out <- c(out, name, as_bool(args[[i + 1L]]))
+        i <- i + 2L
+      } else {
+        out <- c(out, name, "TRUE")
+        i <- i + 1L
+      }
+    } else {
+      out <- c(out, token)
+      i <- i + 1L
+    }
+  }
+  out
+}
+
+cli_args <- normalize_switch_args(commandArgs(trailingOnly = TRUE), switch_tokens)
 
 # Parse command line options
 opt_parser <- OptionParser(
@@ -3050,7 +4075,32 @@ opt_parser <- OptionParser(
   usage = "usage: %prog [options]",
   description = "\nMethylSense: Interpretable ML for Epigenetic Diagnostics"
 )
-opt <- parse_args(opt_parser)
+opt <- parse_args(opt_parser, args = cli_args)
+set_methylsense_plot_style(opt$plot_style)
+methylsense_configure_plots(script_dir_theme, opt$plot_engine)
+
+# --qval and --qvalue_threshold are separate options. The later flag wins.
+q_flags <- c("--qval", "--qvalue_threshold")
+last_q <- NULL
+i <- 1L
+while (i <= length(cli_args)) {
+  token <- cli_args[[i]]
+  name <- if (grepl("=", token, fixed = TRUE)) sub("=.*", "", token) else token
+  if (name %in% q_flags) {
+    if (grepl("=", token, fixed = TRUE)) {
+      last_q <- sub("^[^=]*=", "", token)
+      i <- i + 1L
+    } else if (i < length(cli_args)) {
+      last_q <- cli_args[[i + 1L]]
+      i <- i + 2L
+    } else {
+      i <- i + 1L
+    }
+  } else {
+    i <- i + 1L
+  }
+}
+if (!is.null(last_q) && nzchar(last_q)) opt$qval <- as.double(last_q)
 
 # Handle help flag
 if (!is.null(opt$help) && opt$help) {
@@ -3064,10 +4114,10 @@ if (!is.null(opt$version) && opt$version) {
   cat("================================================================================\n")
   cat("MethylSense: Interpretable ML for Epigenetic Diagnostics\n")
   cat("================================================================================\n")
-  cat(paste("Version:", SCRIPT_VERSION, "\n"))
-  cat(paste("Release Date:", SCRIPT_DATE, "\n"))
+  cat(paste0("MethylSense ", METHYLSENSE_VERSION, " (", METHYLSENSE_VERSION_DATE, ")\n"))
+  cat(paste0("MethylSense_analysis.R ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")\n"))
   cat("\n")
-  cat("For full help: Rscript MethylSense.R --help\n")
+  cat("For full help: Rscript MethylSense_analysis.R --help\n")
   cat("================================================================================\n")
   quit(save = "no", status = 0)
 }
@@ -3082,7 +4132,7 @@ if (!is.null(opt$`list-models`) && opt$`list-models`) {
   cat("  knn        : k-Nearest Neighbors - Instance-based learning (Speed: fast)\n")
   cat("  lda        : Linear Discriminant Analysis - Linear classification (Speed: fast)\n")
   cat("  svm        : Support Vector Machine - SVM with RBF kernel (Speed: slow)\n")
-  cat("  xgboost    : XGBoost - Gradient boosting trees, often best performer (Speed: slow)\n")
+  cat("  xgboost    : XGBoost - Gradient boosting trees (Speed: slow)\n")
   cat("  nb         : Naive Bayes - Probabilistic classifier, good for genomic data (Speed: fast)\n")
   cat("  ranger     : Ranger RF - Fast Random Forest implementation (Speed: medium)\n")
   cat("  logreg     : Logistic Regression - Linear logistic regression (Speed: fast)\n")
@@ -3110,8 +4160,8 @@ if (!is.null(opt$`list-models`) && opt$`list-models`) {
 # ===== END immediate check =====
 # ===== END --list-models check =====
 
-# Set default strategy to "traditional" (BED file input)
-opt$strategy <- "traditional"
+# Windows are read from the BED file. The label is only used in the output folder name.
+bed_label <- "bed"
 
 # Parse options:
 # Parse the new group options
@@ -3188,17 +4238,36 @@ if (!is.null(group_colors_list) && !is.null(group_names_list)) {
   }
 }
 
-if (!is.null(opt$positive_class)) {
-  if (is.null(group_names_list)) {
-    stop("[ERROR] --positive_class requires --group_names to be specified")
-  }
-  if (!opt$positive_class %in% group_names_list) {
-    stop(paste("[ERROR] --positive_class must be one of:", paste(group_names_list, collapse = ", ")))
-  }
-  log_msg(paste("[TARGET] Positive class for ROC curves:", opt$positive_class))
-} else {
-  opt$positive_class <- NULL
+if (is.null(opt$positive_class) || !nzchar(trimws(opt$positive_class))) {
+  stop(paste(
+    "[ERROR] --positive_class is required.",
+    "Name the case group and include it in --group_names.",
+    "Example: --group_names Control,Infected --positive_class Infected"
+  ))
 }
+opt$positive_class <- trimws(opt$positive_class)
+if (is.null(group_names_list)) {
+  stop("[ERROR] --positive_class requires --group_names to be specified")
+}
+if (!opt$positive_class %in% group_names_list) {
+  stop(paste("[ERROR] --positive_class must be one of:", paste(group_names_list, collapse = ", ")))
+}
+log_msg(paste("[TARGET] Positive class:", opt$positive_class))
+if (is.null(opt$reference_class) || !nzchar(trimws(opt$reference_class))) {
+  stop(paste(
+    "[ERROR] --reference_class is required.",
+    "Name the control group. The difference is --positive_class minus this group.",
+    "Example: --group_names Control,Suspected,Infected --positive_class Infected --reference_class Control"
+  ))
+}
+opt$reference_class <- trimws(opt$reference_class)
+if (!opt$reference_class %in% group_names_list) {
+  stop(paste("[ERROR] --reference_class must be one of:", paste(group_names_list, collapse = ", ")))
+}
+if (identical(opt$reference_class, opt$positive_class)) {
+  stop("[ERROR] --reference_class must be a different group from --positive_class")
+}
+log_msg(paste("[TARGET] Reference class:", opt$reference_class))
 
 # Validate methylation thresholds
 if (opt$hyper_threshold <= 0) {
@@ -3208,6 +4277,16 @@ if (opt$hyper_threshold <= 0) {
 if (opt$hypo_threshold >= 0) {
   stop("[ERROR] --hypo_threshold must be negative (e.g., -2.0 for 2% hypomethylation)")
 }
+
+overdispersion_choices <- c(none = "none", mn = "MN", shrinkmn = "shrinkMN")
+overdispersion_key <- tolower(trimws(opt$overdispersion))
+if (overdispersion_key %in% c("chisq", "chi-square", "chi_square")) {
+  stop("[ERROR] --overdispersion Chisq is not an overdispersion method. calculateDiffMeth accepts none, MN, or shrinkMN.")
+}
+if (!overdispersion_key %in% names(overdispersion_choices)) {
+  stop("[ERROR] --overdispersion must be none, MN, or shrinkMN")
+}
+opt$overdispersion <- overdispersion_choices[[overdispersion_key]]
 
 if (abs(opt$hypo_threshold) > opt$hyper_threshold) {
   log_warning(
@@ -3222,7 +4301,7 @@ if (is.null(opt$disable_meth_filter)) opt$disable_meth_filter <- FALSE
 # Initialize any missing logical variables
 if (is.null(opt$list_models)) opt$list_models <- FALSE
 if (is.null(opt$dryrun)) opt$dryrun <- FALSE
-if (is.null(opt$verbose)) opt$verbose <- TRUE
+if (is.null(opt$verbose)) opt$verbose <- FALSE
 if (is.null(opt$debug)) opt$debug <- FALSE
 if (is.null(opt$create_plots)) opt$create_plots <- TRUE
 if (is.null(opt$perform_clustering)) opt$perform_clustering <- TRUE
@@ -3232,16 +4311,25 @@ if (is.null(opt$force_ml)) opt$force_ml <- FALSE
 if (is.null(opt$cv_repeats)) opt$cv_repeats <- 0
 if (is.null(opt$nested_cv)) opt$nested_cv <- FALSE
 if (is.null(opt$nested_cv_repeats)) opt$nested_cv_repeats <- 1
+if (is.null(opt$no_leakage)) opt$no_leakage <- FALSE
+if (is.null(opt$omnibus)) opt$omnibus <- FALSE
+noleakage_state <- NULL
 
 if (opt$cv_repeats > 0) {
   log_msg(paste("[CV] Cross-validation enabled:", opt$cv_repeats, "repeats"))
   if (opt$nested_cv) {
-    log_msg(paste("[CV] Using nested cross-validation (gold standard) |",
+    log_msg(paste("[CV] Using nested cross-validation |",
                   opt$cv_repeats, "folds x", opt$nested_cv_repeats, "repetitions =",
                   opt$cv_repeats * opt$nested_cv_repeats, "total evaluations"))
   }
+  if (isTRUE(opt$no_leakage)) {
+    log_msg("[NOLEAK] Training-set marker check enabled. The usual cross-validation is still reported.")
+  }
 } else {
   log_msg("[CV] Cross-validation disabled (use --cv_repeats N to enable)")
+  if (isTRUE(opt$no_leakage)) {
+    log_msg("[NOLEAK] --no_leakage needs --cv_repeats greater than 0. The check will not run.")
+  }
 }
 
 if (is.null(opt$reproducible)) opt$reproducible <- FALSE
@@ -3281,7 +4369,7 @@ if (opt$reproducible) {
   log_msg(paste("   * Available cores:", opt$cores))
 
   # Register parallel backend for caret/foreach
-  cl <- makeCluster(opt$cores)
+  cl <- makeCluster(opt$cores, outfile = if (.Platform$OS.type == "windows") "NUL" else "/dev/null")
   registerDoParallel(cl)
 
   # SECURITY FIX: Guarantee cluster cleanup even on errors
@@ -3321,9 +4409,20 @@ if (opt$reproducible) {
 # Range: 5-10 folds (standard practice, scaled to cores)
 cv_folds <- min(10, max(5, opt$cores))
 
+# A stratified fold needs one animal from the smallest class. The requested
+# fold count is only a ceiling.
+cv_fold_count <- function(labels, requested = cv_folds) {
+  labels <- labels[!is.na(labels)]
+  counts <- as.integer(table(labels))
+  smallest <- if (length(counts) == 0L) 2L else min(counts)
+  capped <- min(as.integer(requested), as.integer(smallest), length(labels))
+  if (!is.finite(capped) || capped < 2L) 2L else as.integer(capped)
+}
+
 log_msg(paste("[CV] Adaptive CV folds set to:", cv_folds, "based on", opt$cores, "available cores"))
 log_msg("   * Caret parallelises across CV folds (not repeats)")
 log_msg(paste("   * With", cv_folds, "folds, up to", cv_folds, "cores will be utilised simultaneously"))
+log_msg("   * A training split with a smaller class uses fewer folds")
 
 if (cv_folds < opt$cores) {
   log_msg(paste("   * NOTE:", opt$cores - cv_folds, "cores may be underutilised (capped at 10-fold CV)"))
@@ -3423,21 +4522,21 @@ apply_predefined_split <- function(input_data, assignments, sample_names, output
   matched_assignments <- assignments
   matched_count <- 0
 
-  # Strategy 1: Direct ID matching
+  # Direct ID matching
   direct_matches <- assignments$ID %in% sample_mapping$methylkit_id
   if (sum(direct_matches) > 0) {
     log_msg(paste("[OK] Direct ID matches:", sum(direct_matches)))
     matched_count <- matched_count + sum(direct_matches)
   }
 
-  # Strategy 2: Sample number matching
+  # Sample number matching
   number_matches <- assignments$ID %in% sample_mapping$sample_number
   if (sum(number_matches) > 0) {
     log_msg(paste("[OK] Sample number matches:", sum(number_matches)))
     matched_count <- matched_count + sum(number_matches)
   }
 
-  # Strategy 3: Try with sample_ prefix
+  # Match again with a sample_ prefix
   sample_prefix_ids <- paste0("sample_", assignments$ID)
   prefix_matches <- sample_prefix_ids %in% sample_mapping$methylkit_id
   if (sum(prefix_matches) > 0) {
@@ -3567,7 +4666,10 @@ process_treatment_groups <- function(treatment_info, group_names = NULL, treatme
   log_analysis_step("Processing treatment groups")
 
   original_treatment <- treatment_info
-  unique_treatments <- unique(original_treatment) # DON'T SORT - keep original order
+  # Always sort numeric treatment codes so --group_names binds deterministically
+  # (e.g. 0 -> first name, 1 -> second name) regardless of sample-sheet row order
+  # and matches methylKit / extract_cpg_details().
+  unique_treatments <- sort(unique(original_treatment))
 
   log_msg(paste("[DATA] Original treatment codes:", paste(unique_treatments, collapse = ", ")))
 
@@ -3679,6 +4781,9 @@ process_treatment_groups <- function(treatment_info, group_names = NULL, treatme
 # DMR clustering function
 # ---------------------------
 perform_dmr_clustering <- function(methylation_matrix, dmrs, treatment_groups, output_dir, region_label) {
+  if (!is.null(output_dir) && nzchar(output_dir)) {
+    dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+  }
   log_msg("Performing PCA and clustering analysis of DMRs")
 
   tryCatch(
@@ -3739,54 +4844,63 @@ update_progress_bar <- function(pb, current = NULL, suffix = "") {
   } else {
     pb$current <- current
   }
-
-  percent <- pb$current / pb$total
-  filled_width <- round(pb$width * percent)
-
-  # ASCII-SAFE progress bar
-  bar <- paste0(
-    "[",
-    paste(rep("=", filled_width), collapse = ""),
-    paste(rep("-", pb$width - filled_width), collapse = ""),
-    "]"
-  )
-
-  # Calculate ETA
-  elapsed <- as.numeric(Sys.time() - pb$start_time, units = "secs")
-  if (pb$current > 0 && percent < 1) {
-    eta_secs <- (elapsed / pb$current) * (pb$total - pb$current)
-    eta_text <- if (eta_secs > 60) {
-      paste0(" ETA: ", round(eta_secs / 60, 1), "m")
-    } else {
-      paste0(" ETA: ", round(eta_secs), "s")
-    }
-  } else {
-    eta_text <- ""
+  if (pb$total < 1) {
+    return(pb)
   }
 
-  # Print progress bar with carriage return
-  cat("\r", pb$prefix, " ", bar, " ", round(percent * 100, 1), "% (",
-    pb$current, "/", pb$total, ")", eta_text, " ", suffix,
-    sep = ""
-  )
-
-  # CRITICAL: Force flush the output buffer
-  flush.console()
-
-  if (pb$current >= pb$total) {
-    cat("\n")
-    flush.console()
+  if (exists("opt") && (isTRUE(opt$quiet) || isTRUE(opt$verbose))) {
+    return(pb)
   }
-
-  return(pb)
+  pb
 }
 
 # ---------------------------
 # CONFIDENCE INTERVAL CALCULATION
 # ---------------------------
+pooled_prediction_auc <- function(pred_df, classes) {
+  actual <- as.character(pred_df$actual)
+  prob_col <- function(cl) paste0("prob_", cl)
+  if (length(classes) == 2) {
+    if (is.null(opt$positive_class) || is.null(opt$reference_class) ||
+      !opt$positive_class %in% classes || !opt$reference_class %in% classes) {
+      return(NA_real_)
+    }
+    pos <- opt$positive_class
+    neg <- opt$reference_class
+    if (!prob_col(pos) %in% names(pred_df) || length(unique(actual)) < 2) {
+      return(NA_real_)
+    }
+    return(tryCatch(
+      as.numeric(pROC::auc(pROC::roc(
+        response = actual, predictor = pred_df[[prob_col(pos)]],
+        levels = c(neg, pos), direction = "<", quiet = TRUE
+      ))),
+      error = function(e) NA_real_
+    ))
+  }
+  vals <- vapply(classes, function(cl) {
+    y <- as.integer(actual == cl)
+    if (!prob_col(cl) %in% names(pred_df) || length(unique(y)) < 2) {
+      return(NA_real_)
+    }
+    tryCatch(
+      as.numeric(pROC::auc(pROC::roc(
+        response = y, predictor = pred_df[[prob_col(cl)]],
+        levels = c(0, 1), direction = "<", quiet = TRUE
+      ))),
+      error = function(e) NA_real_
+    )
+  }, numeric(1))
+  if (any(is.finite(vals))) mean(vals, na.rm = TRUE) else NA_real_
+}
+
 calculate_confidence_intervals <- function(values, confidence = 0.95) {
-  # Calculate 95% CI using bootstrap method
+  # t interval over the folds where the metric is defined
+  values <- values[is.finite(values)]
   n <- length(values)
+  if (n == 0) {
+    return(list(mean = NA_real_, lower = NA_real_, upper = NA_real_, sd = NA_real_))
+  }
   if (n < 2) {
     return(list(mean = mean(values), lower = NA, upper = NA, sd = 0))
   }
@@ -3799,10 +4913,11 @@ calculate_confidence_intervals <- function(values, confidence = 0.95) {
   t_crit <- qt((1 + confidence) / 2, df = n - 1)
   margin <- t_crit * se_val
 
+  # Every caller passes a proportion, so the interval is kept inside 0 to 1
   list(
     mean = mean_val,
-    lower = mean_val - margin,
-    upper = mean_val + margin,
+    lower = max(0, mean_val - margin),
+    upper = min(1, mean_val + margin),
     sd = sd_val
   )
 }
@@ -3811,10 +4926,12 @@ calculate_confidence_intervals <- function(values, confidence = 0.95) {
 # MODEL TRAINING HELPER FOR CV
 # ---------------------------
 perform_model_training <- function(model_name, train_data, ctrl, model_specs, tune_length = 3) {
-  # Suppress all output
+  # The grids match the saved model. The caller supplies the resampling scheme.
   sink(nullfile())
 
   model_fit <- NULL
+  fold_n <- cv_fold_count(train_data$label)
+  nb_metric <- if (exists("metric", inherits = TRUE)) get("metric", inherits = TRUE) else "Accuracy"
 
   tryCatch(
     {
@@ -3823,14 +4940,14 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
 
         if (n_classes == 2) {
           svm_ctrl <- trainControl(
-            method = "cv", number = min(cv_folds, nrow(train_data)),
+            method = "cv", number = fold_n,
             classProbs = TRUE, summaryFunction = twoClassSummary,
             savePredictions = "final", allowParallel = !opt$reproducible, verboseIter = FALSE
           )
           svm_metric <- "ROC"
         } else {
           svm_ctrl <- trainControl(
-            method = "cv", number = min(cv_folds, nrow(train_data)),
+            method = "cv", number = fold_n,
             classProbs = TRUE, summaryFunction = multiClassSummary,
             savePredictions = "final", allowParallel = !opt$reproducible, verboseIter = FALSE
           )
@@ -3838,28 +4955,63 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
         }
 
         svm_grid <- expand.grid(sigma = c(0.01, 0.1), C = c(0.1, 1))
-        model_fit <- train(label ~ .,
+        model_fit <- train_svm_radial(train_data, svm_ctrl, svm_grid, svm_metric)
+      } else if (model_name == "xgboost") {
+        xgb_ctrl <- trainControl(
+          method = "cv", number = fold_n,
+          classProbs = TRUE, summaryFunction = multiClassSummary,
+          savePredictions = "final", allowParallel = !opt$reproducible,
+          verboseIter = FALSE
+        )
+        xgb_grid <- expand.grid(
+          nrounds = c(50, 100), max_depth = c(3, 6),
+          eta = 0.1, gamma = 0, colsample_bytree = 1,
+          min_child_weight = 1, subsample = 1
+        )
+        model_fit <- train_quietly(label ~ .,
           data = train_data, method = model_specs[[model_name]],
-          trControl = svm_ctrl, tuneGrid = svm_grid,
-          preProcess = c("center", "scale"), metric = svm_metric
+          trControl = xgb_ctrl, tuneGrid = xgb_grid,
+          metric = "Accuracy", verbose = 0
+        )
+      } else if (model_name == "nb") {
+        set.seed(7)
+        nb_grid <- expand.grid(usekernel = TRUE, adjust = 1, fL = c(0.2, 0.5, 0.8))
+        model_fit <- train_quietly(label ~ .,
+          data = train_data, method = "nb", metric = nb_metric,
+          trControl = ctrl, tuneGrid = nb_grid
+        )
+      } else if (model_name == "logreg") {
+        model_fit <- train_quietly(label ~ .,
+          data = train_data, method = model_specs[[model_name]],
+          trControl = ctrl, family = "binomial",
+          metric = "Accuracy", verbose = FALSE
         )
       } else if (model_name == "nnet") {
-        nnet_grid <- expand.grid(size = c(3, 5, 10), decay = c(0, 0.1, 0.01))
-        model_fit <- train(label ~ .,
+        nnet_grid <- expand.grid(size = c(3, 5), decay = c(0, 0.1))
+        nnet_ctrl <- trainControl(
+          method = "cv", number = fold_n,
+          classProbs = TRUE, allowParallel = !opt$reproducible,
+          verboseIter = FALSE
+        )
+        model_fit <- train_quietly(label ~ .,
           data = train_data, method = "nnet",
-          trControl = ctrl, tuneGrid = nnet_grid,
+          trControl = nnet_ctrl, tuneGrid = nnet_grid,
           preProcess = c("center", "scale"),
           metric = "Accuracy", trace = FALSE, linout = FALSE, maxit = 100
         )
       } else if (model_name == "glmnet") {
-        model_fit <- train(label ~ .,
+        model_fit <- train_quietly(label ~ .,
           data = train_data, method = "glmnet",
           trControl = ctrl, preProcess = c("center", "scale"),
-          metric = "Accuracy", tuneLength = tune_length
+          metric = "Accuracy", tuneLength = 10, verbose = FALSE
         )
       } else if (model_name == "ranger") {
         n_features <- ncol(train_data) - 1
-        mtry_values <- unique(c(floor(sqrt(n_features)), floor(n_features / 3), floor(n_features / 2)))
+        mtry_values <- unique(sort(c(
+          max(1, floor(sqrt(n_features))),
+          max(1, floor(n_features / 3)),
+          max(1, floor(n_features / 2))
+        )))
         mtry_values <- mtry_values[mtry_values <= n_features & mtry_values > 0]
 
         ranger_grid <- expand.grid(
@@ -3868,14 +5020,21 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
           min.node.size = c(1, 5)
         )
 
-        model_fit <- train(label ~ .,
+        model_fit <- train_quietly(label ~ .,
           data = train_data, method = "ranger",
           trControl = ctrl, tuneGrid = ranger_grid,
-          metric = "Accuracy", importance = "impurity"
+          metric = "Accuracy", verbose = FALSE, importance = "impurity"
+        )
+      } else if (model_name %in% c("knn", "lda")) {
+        model_fit <- train_quietly(label ~ .,
+          data = train_data,
+          method = model_specs[[model_name]],
+          trControl = ctrl,
+          preProcess = c("center", "scale", "zv"),
+          metric = "Accuracy", tuneLength = 3
         )
       } else {
-        # Default training
-        model_fit <- train(label ~ .,
+        model_fit <- train_quietly(label ~ .,
           data = train_data,
           method = model_specs[[model_name]],
           trControl = ctrl,
@@ -3901,8 +5060,8 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
 perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                                      ctrl, metric, n_repeats, output_dir,
                                      reg_label, n_markers, nested = FALSE,
-                                     n_cv_repeats = 1) {
-  cat("\n")
+                                     n_cv_repeats = 1, result_tag = "",
+                                     feature_split = NULL) {
   log_msg("========== CV INFO START ==========")
   log_msg(paste("Region:", reg_label))
   log_msg(paste("Model:", model_name))
@@ -3913,6 +5072,13 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
   log_msg(paste("N folds/repeats:", n_repeats))
   log_msg(paste("Nested:", nested))
   if (nested) log_msg(paste("Nested CV repetitions:", n_cv_repeats))
+  if (nzchar(result_tag)) {
+    log_msg("[NOLEAK] Markers for this pass come from the training animals only")
+  }
+  feature_only <- ml_data_subset[, setdiff(names(ml_data_subset), "label"), drop = FALSE]
+  if (anyNA(feature_only)) {
+    log_msg("[DATA] Missing marker values are filled inside each fold from that fold's training animals")
+  }
   log_msg("====================================")
   flush.console()
 
@@ -3966,7 +5132,9 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
         log_msg(paste("  [NESTED CV] Repetition", rep_idx, "of", n_cv_repeats))
       }
 
-      for (fold_idx in 1:n_repeats) {
+      # Small classes do not fill every requested fold. Only folds that exist are evaluated.
+      for (fold_idx in seq_along(nested_folds)) {
+        if (length(nested_folds[[fold_idx]]) < 1L) next
         eval_counter <- eval_counter + 1
         verbose_msg(paste("  Outer fold", fold_idx, "of", n_repeats,
                           if (n_cv_repeats > 1) paste0("(rep ", rep_idx, ")") else ""))
@@ -3982,13 +5150,21 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
 
                   train_data_outer <- ml_data_subset[train_indices, ]
                   test_data_outer <- ml_data_subset[test_indices, ]
+                  if (is.function(feature_split)) {
+                    split_data <- feature_split(train_indices, test_indices)
+                    train_data_outer <- split_data$train
+                    test_data_outer <- split_data$test
+                  }
+                  imputed_fold <- impute_from_training(train_data_outer, test_data_outer)
+                  train_data_outer <- imputed_fold$train
+                  test_data_outer <- imputed_fold$test
 
                   # Inner CV for hyperparameter tuning
                   verbose_msg(paste("    Inner CV for hyperparameter tuning..."))
 
                   inner_ctrl <- trainControl(
                     method = "cv",
-                    number = cv_folds,
+                    number = cv_fold_count(train_data_outer$label),
                     classProbs = TRUE,
                     savePredictions = "none",
                     allowParallel = !opt$reproducible,
@@ -4038,11 +5214,14 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                 fp <- sum(pred_class_cv == class_name & actual_labels_cv != class_name)
                 fn <- sum(pred_class_cv != class_name & actual_labels_cv == class_name)
 
-                sensitivity[i] <- if ((tp + fn) > 0) tp / (tp + fn) else 0
-                specificity[i] <- if ((tn + fp) > 0) tn / (tn + fp) else 0
+                # A held-out fold can miss a group. Its recall is then undefined, not zero.
+                sensitivity[i] <- if ((tp + fn) > 0) tp / (tp + fn) else NA_real_
+                specificity[i] <- if ((tn + fp) > 0) tn / (tn + fp) else NA_real_
                 precision <- if ((tp + fp) > 0) tp / (tp + fp) else 0
 
-                if (sensitivity[i] + precision > 0) {
+                if (is.na(sensitivity[i])) {
+                  f1_score[i] <- NA_real_
+                } else if (sensitivity[i] + precision > 0) {
                   f1_score[i] <- 2 * (precision * sensitivity[i]) / (precision + sensitivity[i])
                 } else {
                   f1_score[i] <- 0
@@ -4058,22 +5237,24 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
               }
 
               # Calculate AUC with proper positive class handling (MATCHES MAIN MODEL)
-              auc_cv <- 0
+              # AUC is undefined when the held-out fold has only one class.
+              auc_cv <- NA_real_
               if (n_classes == 2 && ncol(pred_prob_cv) >= 2) {
                 tryCatch(
                   {
                     # Determine positive class (SAME logic as main model)
-                    if (!is.null(opt$positive_class) && opt$positive_class %in% classes) {
+                    if (!is.null(opt$positive_class) && !is.null(opt$reference_class) &&
+                      opt$positive_class %in% classes && opt$reference_class %in% classes) {
                       pos_class <- opt$positive_class
-                      neg_class <- setdiff(classes, opt$positive_class)
+                      neg_class <- opt$reference_class
                     } else {
-                      # Fallback: alphabetically last class
-                      pos_class <- sort(classes)[2]
-                      neg_class <- sort(classes)[1]
+                      auc_cv <- NA_real_
+                      pos_class <- NULL
+                      neg_class <- NULL
                     }
 
                     # Find the positive class column
-                    if (pos_class %in% colnames(pred_prob_cv)) {
+                    if (!is.null(pos_class) && pos_class %in% colnames(pred_prob_cv)) {
                       roc_obj <- pROC::roc(
                         response = actual_labels_cv,
                         predictor = pred_prob_cv[, pos_class],
@@ -4083,9 +5264,8 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                       )
                       auc_cv <- as.numeric(pROC::auc(roc_obj))
 
-                      # Validate AUC
-                      if (is.na(auc_cv) || !is.finite(auc_cv)) {
-                        auc_cv <- 0
+                      if (!is.finite(auc_cv)) {
+                        auc_cv <- NA_real_
                       }
 
                       # Store ROC data for nested CV visualisation
@@ -4096,40 +5276,34 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                       )
                     }
                   },
-                  error = function(e) {
-                    auc_cv <- 0
-                  }
+                  error = function(e) NULL
                 )
               } else if (n_classes > 2) {
-                # Multi-class: calculate one-vs-rest AUC for each class
-                auc_values <- numeric(n_classes)
+                # Multi-class: calculate one-vs-rest AUC for each class present with other classes
+                auc_values <- rep(NA_real_, n_classes)
                 for (i in 1:n_classes) {
                   class_name <- classes[i]
-                  if (class_name %in% colnames(pred_prob_cv)) {
-                    tryCatch(
-                      {
-                        binary_labels <- ifelse(actual_labels_cv == class_name, 1, 0)
-                        roc_obj <- pROC::roc(
-                          response = binary_labels,
-                          predictor = pred_prob_cv[, class_name],
-                          quiet = TRUE
-                        )
-                        auc_values[i] <- as.numeric(pROC::auc(roc_obj))
-                      },
-                      error = function(e) {
-                        auc_values[i] <- 0
-                      }
+                  binary_labels <- ifelse(actual_labels_cv == class_name, 1, 0)
+                  if (class_name %in% colnames(pred_prob_cv) && length(unique(binary_labels)) == 2) {
+                    auc_values[i] <- tryCatch(
+                      as.numeric(pROC::auc(pROC::roc(
+                        response = binary_labels,
+                        predictor = pred_prob_cv[, class_name],
+                        levels = c(0, 1), direction = "<", quiet = TRUE
+                      ))),
+                      error = function(e) NA_real_
                     )
                   }
                 }
-                auc_cv <- mean(auc_values, na.rm = TRUE)
+                auc_cv <- if (any(is.finite(auc_values))) mean(auc_values, na.rm = TRUE) else NA_real_
               }
 
 
               cv_results <- rbind(cv_results, data.frame(
                 fold_num = eval_counter,
+                cv_repeat = rep_idx,
                 accuracy = accuracy_cv,
-                auc = ifelse(is.na(auc_cv) || !is.finite(auc_cv), 0, auc_cv),
+                auc = if (is.finite(auc_cv)) auc_cv else NA_real_,
                 mean_sensitivity = mean(sensitivity, na.rm = TRUE),
                 mean_specificity = mean(specificity, na.rm = TRUE),
                 pos_class_sensitivity = pos_sens_cv,
@@ -4146,6 +5320,7 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
               all_predictions[[eval_counter]] <- cbind(
                 data.frame(
                   fold_num = eval_counter,
+                  cv_repeat = rep_idx,
                   sample_id = rownames(test_data_outer),
                   actual = actual_labels_cv,
                   predicted = pred_class_cv,
@@ -4187,6 +5362,14 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
 
                 train_data_outer <- ml_data_subset[train_indices, ]
                 test_data_outer <- ml_data_subset[test_indices, ]
+                if (is.function(feature_split)) {
+                  split_data <- feature_split(train_indices, test_indices)
+                  train_data_outer <- split_data$train
+                  test_data_outer <- split_data$test
+                }
+                imputed_fold <- impute_from_training(train_data_outer, test_data_outer)
+                train_data_outer <- imputed_fold$train
+                test_data_outer <- imputed_fold$test
 
                 model_fit_cv <- perform_model_training(
                   model_name = model_name,
@@ -4216,11 +5399,13 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                   fp <- sum(pred_class_cv == class_name & actual_labels_cv != class_name)
                   fn <- sum(pred_class_cv != class_name & actual_labels_cv == class_name)
 
-                  sensitivity[i] <- if ((tp + fn) > 0) tp / (tp + fn) else 0
-                  specificity[i] <- if ((tn + fp) > 0) tn / (tn + fp) else 0
+                  sensitivity[i] <- if ((tp + fn) > 0) tp / (tp + fn) else NA_real_
+                  specificity[i] <- if ((tn + fp) > 0) tn / (tn + fp) else NA_real_
                   precision <- if ((tp + fp) > 0) tp / (tp + fp) else 0
 
-                  if (sensitivity[i] + precision > 0) {
+                  if (is.na(sensitivity[i])) {
+                    f1_score[i] <- NA_real_
+                  } else if (sensitivity[i] + precision > 0) {
                     f1_score[i] <- 2 * (precision * sensitivity[i]) / (precision + sensitivity[i])
                   } else {
                     f1_score[i] <- 0
@@ -4235,19 +5420,21 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                   pos_spec_cv <- as.numeric(specificity[opt$positive_class])
                 }
 
-                auc_cv <- 0
+                auc_cv <- NA_real_
                 if (n_classes == 2 && ncol(pred_prob_cv) >= 2) {
                   tryCatch(
                     {
-                      if (!is.null(opt$positive_class) && opt$positive_class %in% classes) {
+                      if (!is.null(opt$positive_class) && !is.null(opt$reference_class) &&
+                        opt$positive_class %in% classes && opt$reference_class %in% classes) {
                         pos_class <- opt$positive_class
-                        neg_class <- setdiff(classes, opt$positive_class)
+                        neg_class <- opt$reference_class
                       } else {
-                        pos_class <- sort(classes)[2]
-                        neg_class <- sort(classes)[1]
+                        auc_cv <- NA_real_
+                        pos_class <- NULL
+                        neg_class <- NULL
                       }
 
-                      if (pos_class %in% colnames(pred_prob_cv)) {
+                      if (!is.null(pos_class) && pos_class %in% colnames(pred_prob_cv)) {
                         roc_obj <- pROC::roc(
                           response = actual_labels_cv,
                           predictor = pred_prob_cv[, pos_class],
@@ -4256,37 +5443,35 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                           quiet = TRUE
                         )
                         auc_cv <- as.numeric(pROC::auc(roc_obj))
-                        if (is.na(auc_cv) || !is.finite(auc_cv)) auc_cv <- 0
+                        if (!is.finite(auc_cv)) auc_cv <- NA_real_
                       }
                     },
-                    error = function(e) { auc_cv <- 0 }
+                    error = function(e) NULL
                   )
                 } else if (n_classes > 2) {
-                  auc_values <- numeric(n_classes)
+                  auc_values <- rep(NA_real_, n_classes)
                   for (i in 1:n_classes) {
                     class_name <- classes[i]
-                    if (class_name %in% colnames(pred_prob_cv)) {
-                      tryCatch(
-                        {
-                          binary_labels <- ifelse(actual_labels_cv == class_name, 1, 0)
-                          roc_obj <- pROC::roc(
-                            response = binary_labels,
-                            predictor = pred_prob_cv[, class_name],
-                            quiet = TRUE
-                          )
-                          auc_values[i] <- as.numeric(pROC::auc(roc_obj))
-                        },
-                        error = function(e) { auc_values[i] <- 0 }
+                    binary_labels <- ifelse(actual_labels_cv == class_name, 1, 0)
+                    if (class_name %in% colnames(pred_prob_cv) && length(unique(binary_labels)) == 2) {
+                      auc_values[i] <- tryCatch(
+                        as.numeric(pROC::auc(pROC::roc(
+                          response = binary_labels,
+                          predictor = pred_prob_cv[, class_name],
+                          levels = c(0, 1), direction = "<", quiet = TRUE
+                        ))),
+                        error = function(e) NA_real_
                       )
                     }
                   }
-                  auc_cv <- mean(auc_values, na.rm = TRUE)
+                  auc_cv <- if (any(is.finite(auc_values))) mean(auc_values, na.rm = TRUE) else NA_real_
                 }
 
                 cv_results <- rbind(cv_results, data.frame(
                   fold_num = fold_idx,
+                  cv_repeat = fold_idx,
                   accuracy = accuracy_cv,
-                  auc = ifelse(is.na(auc_cv) || !is.finite(auc_cv), 0, auc_cv),
+                  auc = if (is.finite(auc_cv)) auc_cv else NA_real_,
                   mean_sensitivity = mean(sensitivity, na.rm = TRUE),
                   mean_specificity = mean(specificity, na.rm = TRUE),
                   pos_class_sensitivity = pos_sens_cv,
@@ -4329,6 +5514,31 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
     log_error("No CV results collected - all folds failed", "CV")
     return(NULL)
   }
+  n_asked <- if (isTRUE(nested)) as.integer(n_repeats) * as.integer(n_cv_repeats) else as.integer(n_repeats)
+  n_done <- nrow(cv_results)
+  if (n_done < n_asked) {
+    log_msg(paste(
+      "[CV]", n_asked - n_done, "of", n_asked,
+      "splits failed and are left out of the mean. The fold count below is the number that finished."
+    ))
+  }
+
+  # Nested folds hold only a few animals, so AUC is taken from each repetition's
+  # pooled held-out predictions, where every animal is predicted once.
+  nested_repeat_auc <- NULL
+  if (nested && length(all_predictions) > 0) {
+    pooled_pred <- do.call(rbind, all_predictions)
+    if ("cv_repeat" %in% names(pooled_pred)) {
+      nested_repeat_auc <- vapply(
+        split(pooled_pred, pooled_pred$cv_repeat),
+        pooled_prediction_auc,
+        numeric(1),
+        classes = levels(ml_data_subset$label)
+      )
+      nested_repeat_auc <- nested_repeat_auc[is.finite(nested_repeat_auc)]
+      if (length(nested_repeat_auc) == 0) nested_repeat_auc <- NULL
+    }
+  }
 
   # Calculate mean and confidence intervals
   summary_stats <- data.frame(
@@ -4368,26 +5578,63 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
     } else {
       NA_real_
     },
+    pos_class_sensitivity_95ci_lower = {
+      vals <- cv_results$pos_class_sensitivity[is.finite(cv_results$pos_class_sensitivity)]
+      if (length(vals) < 2) NA_real_ else calculate_confidence_intervals(vals)$lower
+    },
+    pos_class_sensitivity_95ci_upper = {
+      vals <- cv_results$pos_class_sensitivity[is.finite(cv_results$pos_class_sensitivity)]
+      if (length(vals) < 2) NA_real_ else calculate_confidence_intervals(vals)$upper
+    },
+    pos_class_specificity_95ci_lower = {
+      vals <- cv_results$pos_class_specificity[is.finite(cv_results$pos_class_specificity)]
+      if (length(vals) < 2) NA_real_ else calculate_confidence_intervals(vals)$lower
+    },
+    pos_class_specificity_95ci_upper = {
+      vals <- cv_results$pos_class_specificity[is.finite(cv_results$pos_class_specificity)]
+      if (length(vals) < 2) NA_real_ else calculate_confidence_intervals(vals)$upper
+    },
     mean_f1 = mean(cv_results$mean_f1, na.rm = TRUE),
     sd_f1 = sd(cv_results$mean_f1, na.rm = TRUE),
     stringsAsFactors = FALSE
   )
 
-  log_msg(paste(
-    "[CV]", model_name, "| Acc:", round(summary_stats$mean_accuracy, 3),
-    "95% CI [", round(summary_stats$accuracy_95ci_lower, 3), "-",
-    round(summary_stats$accuracy_95ci_upper, 3), "]"
-  ))
-
   # ===== SAVE RESULTS =====
-  cv_dir <- file.path(output_dir, "cross_validation")
+  cv_dir <- file.path(output_dir, "repeated_splits", "tables")
   dir.create(cv_dir, recursive = TRUE, showWarnings = FALSE)
 
-  # Calculate 95% CIs
-  acc_ci <- calculate_confidence_intervals(cv_results$accuracy)
-  auc_ci <- calculate_confidence_intervals(cv_results$auc)
-  sens_ci <- calculate_confidence_intervals(cv_results$mean_sensitivity)
-  spec_ci <- calculate_confidence_intervals(cv_results$mean_specificity)
+  # One number per repeat. Nested folds share the same animals, so a
+  # t interval across those folds is too narrow.
+  repeat_id <- if ("cv_repeat" %in% names(cv_results)) cv_results$cv_repeat else seq_len(nrow(cv_results))
+  repeat_metric <- function(col) {
+    vals <- cv_results[[col]]
+    ok <- is.finite(vals) & !is.na(repeat_id)
+    if (!any(ok)) return(numeric(0))
+    as.numeric(tapply(vals[ok], repeat_id[ok], mean))
+  }
+  acc_ci <- calculate_confidence_intervals(repeat_metric("accuracy"))
+  auc_ci <- calculate_confidence_intervals(repeat_metric("auc"))
+  if (!is.null(nested_repeat_auc)) {
+    auc_ci <- calculate_confidence_intervals(nested_repeat_auc)
+  }
+  sens_ci <- calculate_confidence_intervals(repeat_metric("mean_sensitivity"))
+  spec_ci <- calculate_confidence_intervals(repeat_metric("mean_specificity"))
+  summary_stats$mean_accuracy <- acc_ci$mean
+  summary_stats$sd_accuracy <- acc_ci$sd
+  summary_stats$accuracy_95ci_lower <- acc_ci$lower
+  summary_stats$accuracy_95ci_upper <- acc_ci$upper
+  summary_stats$mean_auc <- auc_ci$mean
+  summary_stats$sd_auc <- auc_ci$sd
+  summary_stats$auc_95ci_lower <- auc_ci$lower
+  summary_stats$auc_95ci_upper <- auc_ci$upper
+  summary_stats$mean_sensitivity <- sens_ci$mean
+  summary_stats$sd_sensitivity <- sens_ci$sd
+  summary_stats$mean_specificity <- spec_ci$mean
+  summary_stats$sd_specificity <- spec_ci$sd
+  summary_stats$sensitivity_95ci_lower <- sens_ci$lower
+  summary_stats$sensitivity_95ci_upper <- sens_ci$upper
+  summary_stats$specificity_95ci_lower <- spec_ci$lower
+  summary_stats$specificity_95ci_upper <- spec_ci$upper
 
   # Positive-class CIs (NA-safe: only compute if any non-NA values exist)
   has_pos_sens <- !is.null(cv_results$pos_class_sensitivity) &&
@@ -4395,15 +5642,23 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
   has_pos_spec <- !is.null(cv_results$pos_class_specificity) &&
     any(!is.na(cv_results$pos_class_specificity))
   pos_sens_ci <- if (has_pos_sens) {
-    calculate_confidence_intervals(stats::na.omit(cv_results$pos_class_sensitivity))
+    calculate_confidence_intervals(repeat_metric("pos_class_sensitivity"))
   } else {
     list(mean = NA_real_, lower = NA_real_, upper = NA_real_, sd = NA_real_)
   }
   pos_spec_ci <- if (has_pos_spec) {
-    calculate_confidence_intervals(stats::na.omit(cv_results$pos_class_specificity))
+    calculate_confidence_intervals(repeat_metric("pos_class_specificity"))
   } else {
     list(mean = NA_real_, lower = NA_real_, upper = NA_real_, sd = NA_real_)
   }
+  summary_stats$mean_pos_class_sensitivity <- pos_sens_ci$mean
+  summary_stats$sd_pos_class_sensitivity <- pos_sens_ci$sd
+  summary_stats$pos_class_sensitivity_95ci_lower <- pos_sens_ci$lower
+  summary_stats$pos_class_sensitivity_95ci_upper <- pos_sens_ci$upper
+  summary_stats$mean_pos_class_specificity <- pos_spec_ci$mean
+  summary_stats$sd_pos_class_specificity <- pos_spec_ci$sd
+  summary_stats$pos_class_specificity_95ci_lower <- pos_spec_ci$lower
+  summary_stats$pos_class_specificity_95ci_upper <- pos_spec_ci$upper
 
   # Create summary with CIs
   cv_summary <- data.frame(
@@ -4411,7 +5666,7 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
     region = reg_label,
     markers = n_markers,
     cv_type = ifelse(nested, "nested", "regular"),
-    n_folds = n_repeats,
+    n_folds = n_done,
     mean_accuracy = acc_ci$mean,
     accuracy_95ci_lower = acc_ci$lower,
     accuracy_95ci_upper = acc_ci$upper,
@@ -4440,7 +5695,7 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
   # Save results
 
   # File naming based on CV type
-  prefix <- ifelse(nested, "nested_cv", "cv")
+  prefix <- paste0(result_tag, ifelse(nested, "nested_cv", "cv"))
 
   write.csv(cv_results,
     file.path(cv_dir, paste0(prefix, "_detailed_", model_name, "_", n_markers, "markers.csv")),
@@ -4455,7 +5710,7 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
   # Save hyperparameters for nested CV
   if (nested && exists("hyperparameter_results") && nrow(hyperparameter_results) > 0) {
     write.csv(hyperparameter_results,
-      file.path(cv_dir, paste0("nested_cv_hyperparameters_", model_name, "_", n_markers, "markers.csv")),
+      file.path(cv_dir, paste0(result_tag, "nested_cv_hyperparameters_", model_name, "_", n_markers, "markers.csv")),
       row.names = FALSE
     )
   }
@@ -4484,6 +5739,932 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
     summary = summary_stats,
     fold_roc_data = if (nested) fold_roc_data else NULL
   ))
+}
+
+
+# One contrast for the whole differential engine.
+# The positive class is the case. The reference class is the named control.
+# Extra groups are not used to choose a different reference.
+signed_contrast_groups <- function(group_names, positive_class, reference_class) {
+  lvls <- as.character(group_names)
+  lvls <- lvls[!is.na(lvls) & nzchar(lvls)]
+  if (length(unique(lvls)) < 2L) {
+    stop("[ERROR] The signed contrast needs the positive class and one reference group")
+  }
+  pos <- as.character(positive_class)[1]
+  ref <- as.character(reference_class)[1]
+  if (is.null(pos) || is.na(pos) || !nzchar(pos) || !pos %in% lvls) {
+    stop("[ERROR] --positive_class is not among the groups used for this contrast")
+  }
+  if (is.null(ref) || is.na(ref) || !nzchar(ref) || !ref %in% lvls) {
+    stop("[ERROR] --reference_class is not among the groups used for this contrast")
+  }
+  if (identical(pos, ref)) {
+    stop("[ERROR] --reference_class must be a different group from --positive_class")
+  }
+  list(positive = pos, reference = ref, levels = lvls)
+}
+
+# Two-group ROC and PR curves use the named case and the named control.
+binary_contrast_classes <- function(classes, positive_class = opt$positive_class, reference_class = opt$reference_class) {
+  classes <- unique(as.character(classes))
+  classes <- classes[!is.na(classes) & nzchar(classes)]
+  pos <- as.character(positive_class)[1]
+  ref <- as.character(reference_class)[1]
+  if (is.null(pos) || is.na(pos) || !nzchar(pos) || !pos %in% classes) {
+    stop(paste(
+      "[ERROR] --positive_class", pos,
+      "is not in this two-group comparison:", paste(classes, collapse = ", ")
+    ))
+  }
+  if (is.null(ref) || is.na(ref) || !nzchar(ref) || !ref %in% classes) {
+    stop(paste(
+      "[ERROR] --reference_class", ref,
+      "is not in this two-group comparison:", paste(classes, collapse = ", ")
+    ))
+  }
+  list(positive = pos, reference = ref)
+}
+
+# Compute coverage-weighted signed group methylation difference (pos_group - ref_group)
+# directly from a methylBase united object.
+# Why this is needed:
+#   1. For 3+ groups, methylKit::calculateDiffMeth() sets meth.diff = max - min >= 0
+#      (always non-negative), which breaks --hypo_threshold filtering and labels
+#      every hypomethylated region as "Hypermethylated".
+#   2. For 2 groups, methylKit always computes higher_code - lower_code even when
+#      --positive_class is the lower numeric code.
+# Using the exact coverage-weighted pooled formula 100 * sum(numCs) / sum(coverage)
+# matches methylKit's 2-group meth.diff to machine precision while guaranteeing
+# consistent sign polarity across 2-group and multi-group analyses.
+apply_signed_meth_diff <- function(united, diff_obj, sample_labels = NULL,
+                                   group_names = NULL, positive_class = NULL,
+                                   reference_class = NULL) {
+  if (is.null(diff_obj) || nrow(diff_obj) == 0L) {
+    return(diff_obj)
+  }
+  raw_meth_diff <- as.numeric(diff_obj$meth.diff)
+
+  u_dat <- methylKit::getData(united)
+  sids <- methylKit::getSampleID(united)
+
+  if (!is.null(sample_labels) && all(sids %in% names(sample_labels))) {
+    grp <- as.character(sample_labels[sids])
+  } else {
+    trt <- methylKit::getTreatment(united)
+    u_codes <- sort(unique(trt))
+    if (!is.null(group_names) && length(group_names) == length(u_codes)) {
+      code_map <- stats::setNames(as.character(group_names), as.character(u_codes))
+      grp <- unname(code_map[as.character(trt)])
+    } else {
+      grp <- as.character(trt)
+    }
+  }
+
+  if (!is.null(positive_class) && nzchar(as.character(positive_class)[1]) &&
+    !is.null(reference_class) && nzchar(as.character(reference_class)[1]) &&
+    !is.null(group_names)) {
+    pair <- signed_contrast_groups(group_names, positive_class, reference_class)
+    pos_grp <- pair$positive
+    ref_grp <- pair$reference
+  } else {
+    stop("[ERROR] The signed difference needs --positive_class and --reference_class")
+  }
+  if (!pos_grp %in% grp || !ref_grp %in% grp) {
+    stop(paste(
+      "[ERROR] The contrast", pos_grp, "minus", ref_grp,
+      "is missing a group in this sample set"
+    ))
+  }
+
+  pos_idx <- which(grp == pos_grp)
+  ref_idx <- which(grp == ref_grp)
+  if (length(pos_idx) == 0L || length(ref_idx) == 0L) {
+    attr(diff_obj, "meth_diff_methylkit_raw") <- raw_meth_diff
+    return(diff_obj)
+  }
+
+  numCs_mat <- as.matrix(u_dat[, united@numCs.index, drop = FALSE])
+  cov_mat <- as.matrix(u_dat[, united@coverage.index, drop = FALSE])
+  pos_cov <- rowSums(cov_mat[, pos_idx, drop = FALSE], na.rm = TRUE)
+  ref_cov <- rowSums(cov_mat[, ref_idx, drop = FALSE], na.rm = TRUE)
+  pos_meth <- ifelse(pos_cov > 0, 100 * rowSums(numCs_mat[, pos_idx, drop = FALSE], na.rm = TRUE) / pos_cov, NA_real_)
+  ref_meth <- ifelse(ref_cov > 0, 100 * rowSums(numCs_mat[, ref_idx, drop = FALSE], na.rm = TRUE) / ref_cov, NA_real_)
+  u_signed <- pos_meth - ref_meth
+
+  u_key <- paste(u_dat$chr, u_dat$start, u_dat$end, u_dat$strand, sep = "|")
+  d_dat <- if (is.data.frame(diff_obj)) diff_obj else methylKit::getData(diff_obj)
+  d_key <- paste(d_dat$chr, d_dat$start, d_dat$end, d_dat$strand, sep = "|")
+  idx <- match(d_key, u_key)
+  signed_vals <- ifelse(!is.na(idx) & is.finite(u_signed[idx]), u_signed[idx], raw_meth_diff)
+
+  diff_obj$meth.diff <- signed_vals
+  attr(diff_obj, "meth_diff_methylkit_raw") <- raw_meth_diff
+  attr(diff_obj, "meth_diff_comparison") <- paste0(pos_grp, " - ", ref_grp)
+  diff_obj
+}
+
+# One window of the any-group test. Group is a category, not a numeric code.
+# The p-value is the likelihood ratio against the covariate-only model, on
+# degrees of freedom equal to the number of groups present in the window minus one.
+omnibus_one_window <- function(y, w, group, cov_rows, overdispersion) {
+  missing <- c(pvalue = NA_real_, spread = NA_real_, df = NA_real_, n_groups = NA_real_)
+  ok <- is.finite(y) & is.finite(w) & w > 0
+  if (!is.null(cov_rows) && nrow(cov_rows) == length(y)) {
+    ok <- ok & stats::complete.cases(cov_rows)
+  }
+  if (sum(ok) < 4L) {
+    return(missing)
+  }
+  y <- y[ok]
+  w <- w[ok]
+  group <- factor(group[ok])
+  n_g <- nlevels(group)
+  if (n_g < 2L) {
+    missing["n_groups"] <- n_g
+    return(missing)
+  }
+  means <- tapply(y, group, sum) / tapply(w, group, sum)
+  spread <- 100 * (max(means) - min(means))
+  prop <- pmin(1, pmax(0, y / w))
+  cov_ok <- if (is.null(cov_rows)) NULL else cov_rows[ok, , drop = FALSE]
+  if (!is.null(cov_ok) && ncol(cov_ok) > 0L) {
+    for (j in seq_len(ncol(cov_ok))) {
+      if (is.factor(cov_ok[[j]])) cov_ok[[j]] <- droplevels(cov_ok[[j]])
+    }
+  }
+  full_df <- data.frame(group = group, check.names = FALSE)
+  if (!is.null(cov_ok) && ncol(cov_ok) > 0L) {
+    full_df <- cbind(full_df, cov_ok)
+  } else {
+    cov_ok <- NULL
+  }
+  full_mm <- tryCatch(stats::model.matrix(~ ., data = full_df), error = function(e) NULL)
+  red_mm <- if (is.null(cov_ok)) {
+    matrix(1, nrow = length(y), ncol = 1)
+  } else {
+    tryCatch(stats::model.matrix(~ ., data = cov_ok), error = function(e) NULL)
+  }
+  if (is.null(full_mm) || is.null(red_mm) || qr(full_mm)$rank <= qr(red_mm)$rank) {
+    return(c(pvalue = NA_real_, spread = spread, df = NA_real_, n_groups = n_g))
+  }
+  full_fit <- tryCatch(
+    suppressWarnings(stats::glm.fit(full_mm, prop, weights = w, family = stats::binomial(link = "logit"))),
+    error = function(e) NULL
+  )
+  red_fit <- tryCatch(
+    suppressWarnings(stats::glm.fit(red_mm, prop, weights = w, family = stats::binomial(link = "logit"))),
+    error = function(e) NULL
+  )
+  if (is.null(full_fit) || is.null(red_fit)) {
+    return(c(pvalue = NA_real_, spread = spread, df = NA_real_, n_groups = n_g))
+  }
+  deviance <- red_fit$deviance - full_fit$deviance
+  ddf <- red_fit$df.residual - full_fit$df.residual
+  if (!is.finite(deviance) || deviance < 0 || !is.finite(ddf) || ddf < 1) {
+    return(c(pvalue = NA_real_, spread = spread, df = NA_real_, n_groups = n_g))
+  }
+  nprm <- full_fit$rank
+  phi <- 1
+  if (identical(overdispersion, "MN")) {
+    mu <- full_fit$fitted.values
+    denom <- mu * (w - w * mu)
+    ures <- ifelse(is.finite(denom) & denom > 0, (y - w * mu) / sqrt(denom), 0)
+    phi <- sum(ures^2) / max(length(w) - nprm, 1)
+    if (!is.finite(phi) || phi < 1) phi <- 1
+  }
+  p <- if (identical(overdispersion, "MN") && phi > 1) {
+    # Extra-sum-of-squares F. deviance / phi without / ddf inflates the
+    # statistic once a window has three or more groups.
+    stats::pf((deviance / ddf) / phi, ddf, max(length(w) - nprm, 1), lower.tail = FALSE)
+  } else {
+    stats::pchisq(deviance / phi, ddf, lower.tail = FALSE)
+  }
+  if (!is.finite(p)) p <- NA_real_
+  c(pvalue = unname(p), spread = unname(spread), df = unname(ddf), n_groups = unname(n_g))
+}
+
+# Any-group DMR test. This does not call calculateDiffMeth, because that
+# function fits a slope along the numeric group codes when more than two
+# groups are present. The classifier is unchanged. Only the DMR list changes.
+run_omnibus_diffmeth <- function(united, cov_df, sample_labels, overdispersion = "none",
+                                 cores = 1L, announce = TRUE) {
+  if (identical(overdispersion, "shrinkMN")) {
+    log_msg("[WARN] The omnibus test uses the MN dispersion. shrinkMN is applied only by calculateDiffMeth.")
+    overdispersion <- "MN"
+  }
+  if (is.null(sample_labels) || is.null(names(sample_labels))) {
+    stop("[ERROR] Sample labels with sample ids are required for the omnibus test")
+  }
+  dat <- methylKit::getData(united)
+  sids <- methylKit::getSampleID(united)
+  if (!all(sids %in% names(sample_labels))) {
+    stop("[ERROR] United sample ids are not in the treatment labels")
+  }
+  grp <- as.character(sample_labels[sids])
+  if (length(unique(grp)) < 2L) {
+    stop("[ERROR] The omnibus test needs at least two groups in this sample set")
+  }
+  numCs <- as.matrix(dat[, united@numCs.index, drop = FALSE])
+  coverage <- as.matrix(dat[, united@coverage.index, drop = FALSE])
+  storage.mode(numCs) <- "double"
+  storage.mode(coverage) <- "double"
+  if (!is.null(cov_df) && nrow(as.data.frame(cov_df)) != length(sids)) {
+    log_msg("[WARN] Covariate rows do not match the sample ids, so the omnibus test ignores covariates")
+    cov_df <- NULL
+  }
+  if (!is.null(cov_df)) {
+    cov_df <- as.data.frame(cov_df, stringsAsFactors = FALSE)
+  }
+  n <- nrow(dat)
+  cores <- max(1L, as.integer(cores)[1])
+  if (!is.finite(cores)) cores <- 1L
+  one <- function(i) {
+    tryCatch(
+      omnibus_one_window(
+        numCs[i, ], coverage[i, ], grp,
+        if (is.null(cov_df)) NULL else cov_df,
+        overdispersion
+      ),
+      error = function(e) c(pvalue = NA_real_, spread = NA_real_, df = NA_real_, n_groups = NA_real_)
+    )
+  }
+  res <- if (cores > 1L && n > 1L) {
+    parallel::mclapply(seq_len(n), one, mc.cores = cores, mc.preschedule = TRUE)
+  } else {
+    lapply(seq_len(n), one)
+  }
+  mat <- do.call(rbind, res)
+  p <- as.numeric(mat[, "pvalue"])
+  q <- rep(NA_real_, length(p))
+  ok_p <- is.finite(p)
+  if (any(ok_p)) {
+    q[ok_p] <- stats::p.adjust(p[ok_p], method = "fdr")
+  }
+  out <- data.frame(
+    chr = dat$chr,
+    start = dat$start,
+    end = dat$end,
+    strand = dat$strand,
+    pvalue = p,
+    qvalue = q,
+    meth.diff = as.numeric(mat[, "spread"]),
+    omnibus_df = as.numeric(mat[, "df"]),
+    n_groups_tested = as.numeric(mat[, "n_groups"]),
+    stringsAsFactors = FALSE
+  )
+  attr(out, "meth_diff_comparison") <- "highest group mean minus lowest group mean"
+  attr(out, "dmr_test") <- "omnibus"
+  if (isTRUE(announce)) {
+    log_msg(paste(
+      "[DATA] Omnibus DMR test across", length(unique(grp)),
+      "groups. A window is a DMR when any group differs and the q-value passes.",
+      "The methylation difference is the spread across groups.",
+      "The hypo cutoff does not add windows, because that spread is never negative."
+    ))
+  }
+  out
+}
+
+methylation_direction <- function(diff) {
+  omnibus <- FALSE
+  if (exists("opt", inherits = TRUE)) {
+    omnibus <- isTRUE(get("opt", inherits = TRUE)$omnibus)
+  }
+  if (omnibus) {
+    return(ifelse(
+      is.na(diff), NA_character_,
+      ifelse(diff > 0, "Any_group_difference", "No difference")
+    ))
+  }
+  ifelse(
+    is.na(diff), NA_character_,
+    ifelse(diff > 0, "Hypermethylated", ifelse(diff < 0, "Hypomethylated", "No difference"))
+  )
+}
+
+noleakage_region_key <- function(df) {
+  strand <- if ("strand" %in% names(df)) as.character(df$strand) else rep(".", nrow(df))
+  paste(df$chr, df$start, df$end, strand)
+}
+
+noleakage_subset_united <- function(united, sample_ids) {
+  all_ids <- methylKit::getSampleID(united)
+  if (!all(sample_ids %in% all_ids)) {
+    stop("Training sample ids are not in the united object")
+  }
+  treat <- methylKit::getTreatment(united)
+  names(treat) <- all_ids
+  train_treat <- as.integer(treat[sample_ids])
+  tryCatch(
+    methylKit::reorganize(
+      methylObj = united,
+      sample.ids = sample_ids,
+      treatment = train_treat,
+      save.db = FALSE
+    ),
+    error = function(e) {
+      if (!grepl("unused argument", e$message, fixed = TRUE)) {
+        stop(e)
+      }
+      methylKit::reorganize(
+        methylObj = united,
+        sample.ids = sample_ids,
+        treatment = train_treat
+      )
+    }
+  )
+}
+
+noleakage_covariates_for <- function(cov_df, all_ids, sample_ids) {
+  if (is.null(cov_df) || ncol(cov_df) == 0) {
+    return(NULL)
+  }
+  idx <- match(sample_ids, all_ids)
+  if (anyNA(idx)) {
+    return(NULL)
+  }
+  sub <- cov_df[idx, , drop = FALSE]
+  keep <- character()
+  for (col in names(sub)) {
+    vals <- sub[[col]]
+    if (anyNA(vals)) {
+      next
+    }
+    if (is.factor(vals)) {
+      vals <- droplevels(vals)
+    }
+    if (length(unique(vals)) < 2) {
+      next
+    }
+    sub[[col]] <- vals
+    keep <- c(keep, col)
+  }
+  if (length(keep) == 0) {
+    return(NULL)
+  }
+  sub[, keep, drop = FALSE]
+}
+
+noleakage_align_covariates <- function(cov_sub, sample_ids) {
+  if (is.null(cov_sub) || length(sample_ids) < 1L) {
+    return(NULL)
+  }
+  cov_sub <- as.data.frame(cov_sub, stringsAsFactors = FALSE)
+  if (nrow(cov_sub) != length(sample_ids) || ncol(cov_sub) < 1L) {
+    return(NULL)
+  }
+  keep <- character(0)
+  for (col in names(cov_sub)) {
+    vals <- cov_sub[[col]]
+    if (is.list(vals) || length(vals) != nrow(cov_sub)) {
+      next
+    }
+    if (anyNA(vals)) {
+      next
+    }
+    if (is.character(vals)) {
+      vals <- as.factor(vals)
+    }
+    if (is.factor(vals)) {
+      vals <- droplevels(vals)
+    }
+    if (length(unique(vals)) < 2L) {
+      next
+    }
+    cov_sub[[col]] <- vals
+    keep <- c(keep, col)
+  }
+  if (length(keep) < 1L) {
+    return(NULL)
+  }
+  out <- cov_sub[, keep, drop = FALSE]
+  rownames(out) <- sample_ids
+  out
+}
+
+# Differential test for one contrast: positive class minus the reference group.
+# With three or more groups the q-value comes from that pair, not from an
+# omnibus test. The reference is coded 0 and the positive class is coded 1,
+# so methylKit's own two-group difference has the same direction.
+run_signed_diffmeth <- function(united, cov_df, sample_labels, group_names,
+                                positive_class, reference_class, overdispersion = "none",
+                                cores = 1L, announce = TRUE, covariate_ids = NULL) {
+  if (is.null(sample_labels) || is.null(names(sample_labels))) {
+    stop("[ERROR] Sample labels with sample ids are required for the signed contrast")
+  }
+  pair <- signed_contrast_groups(group_names, positive_class, reference_class)
+  sids <- methylKit::getSampleID(united)
+  if (!all(sids %in% names(sample_labels))) {
+    stop("[ERROR] United sample ids are not in the treatment labels")
+  }
+  labels_here <- as.character(sample_labels[sids])
+  present <- unique(labels_here)
+  if (!all(c(pair$positive, pair$reference) %in% present)) {
+    stop(paste(
+      "[ERROR] The contrast", pair$positive, "minus", pair$reference,
+      "is missing a group in this sample set.",
+      "Groups present:", paste(present, collapse = ", ")
+    ))
+  }
+  if (!is.null(cov_df) && !is.null(covariate_ids) && nrow(cov_df) != length(covariate_ids)) {
+    log_msg("[WARN] Covariate rows do not match the sample ids, so this differential test ignores covariates")
+    cov_df <- NULL
+  }
+  if (length(setdiff(present, c(pair$positive, pair$reference))) > 0L) {
+    keep_ids <- sids[labels_here %in% c(pair$positive, pair$reference)]
+    if (isTRUE(announce)) {
+      log_msg(paste(
+        "[DATA] DMR test uses", pair$positive, "minus", pair$reference,
+        paste0("(", length(keep_ids), " samples)."),
+        "Other groups stay in the classifier and are not in this test."
+      ))
+    }
+    united <- noleakage_subset_united(united, keep_ids)
+    sids <- methylKit::getSampleID(united)
+    if (!is.null(cov_df)) {
+      id_order <- if (!is.null(covariate_ids)) covariate_ids else names(sample_labels)
+      cov_df <- noleakage_align_covariates(
+        noleakage_covariates_for(cov_df, id_order, sids),
+        sids
+      )
+    }
+  } else if (isTRUE(announce)) {
+    log_msg(paste(
+      "[DATA] DMR test uses", pair$positive, "minus", pair$reference,
+      paste0("(", length(sids), " samples).")
+    ))
+  }
+
+  labels_here <- as.character(sample_labels[sids])
+  new_treat <- unname(ifelse(labels_here == pair$positive, 1L, 0L))
+  united <- tryCatch(
+    methylKit::reorganize(
+      methylObj = united,
+      sample.ids = sids,
+      treatment = new_treat,
+      save.db = FALSE
+    ),
+    error = function(e) {
+      if (!grepl("unused argument", e$message, fixed = TRUE)) {
+        stop(e)
+      }
+      methylKit::reorganize(
+        methylObj = united,
+        sample.ids = sids,
+        treatment = new_treat
+      )
+    }
+  )
+
+  dat <- methylKit::getData(united)
+  trt <- methylKit::getTreatment(united)
+  cov_mat <- as.matrix(dat[, united@coverage.index, drop = FALSE])
+  covered <- !is.na(cov_mat) & cov_mat > 0
+  keep_win <- rep(TRUE, nrow(dat))
+  for (g in unique(trt)) {
+    keep_win <- keep_win & rowSums(covered[, trt == g, drop = FALSE]) >= 1L
+  }
+  if (!any(keep_win)) {
+    stop("[ERROR] No window has coverage in both the positive class and the reference group")
+  }
+  n_drop <- sum(!keep_win)
+  if (n_drop > 0L) {
+    log_msg(paste(
+      if (isTRUE(announce)) "[DATA]" else "[NOLEAK]",
+      "Dropped", n_drop, "of", length(keep_win),
+      "windows with no coverage in", pair$positive, "or", pair$reference
+    ))
+    united <- united[which(keep_win), ]
+  }
+
+  diff_obj <- suppressMessages(methylKit::calculateDiffMeth(
+    united,
+    overdispersion = overdispersion,
+    adjust = "fdr",
+    covariates = cov_df,
+    mc.cores = cores
+  ))
+  apply_signed_meth_diff(
+    united, diff_obj,
+    sample_labels = sample_labels,
+    group_names = group_names,
+    positive_class = pair$positive,
+    reference_class = pair$reference
+  )
+}
+
+noleakage_diff_train <- function(united, sample_ids, cov_df, all_ids) {
+  sub <- noleakage_subset_united(united, sample_ids)
+  cov_sub <- noleakage_align_covariates(
+    noleakage_covariates_for(cov_df, all_ids, sample_ids),
+    methylKit::getSampleID(sub)
+  )
+  s_labels <- if (!is.null(noleakage_state) && !is.null(noleakage_state$sample_labels)) {
+    noleakage_state$sample_labels
+  } else {
+    NULL
+  }
+  g_names <- if (exists("group_names_final", envir = .GlobalEnv)) {
+    get("group_names_final", envir = .GlobalEnv)
+  } else {
+    NULL
+  }
+  pos_cls <- if (exists("opt") && !is.null(opt$positive_class)) opt$positive_class else NULL
+  ref_cls <- if (exists("opt") && !is.null(opt$reference_class)) opt$reference_class else NULL
+  diff_cores <- if (exists("opt") && isTRUE(opt$reproducible)) 1L else if (exists("opt")) as.integer(opt$cores) else 1L
+  console_pause_mute()
+  on.exit(console_resume_mute(), add = TRUE)
+  if (exists("opt") && isTRUE(opt$omnibus)) {
+    return(run_omnibus_diffmeth(
+      united = sub,
+      cov_df = cov_sub,
+      sample_labels = s_labels,
+      overdispersion = if (exists("opt")) opt$overdispersion else "none",
+      cores = diff_cores,
+      announce = FALSE
+    ))
+  }
+  run_signed_diffmeth(
+    united = sub,
+    cov_df = cov_sub,
+    sample_labels = s_labels,
+    group_names = g_names,
+    positive_class = pos_cls,
+    reference_class = ref_cls,
+    overdispersion = if (exists("opt")) opt$overdispersion else "none",
+    cores = diff_cores,
+    announce = FALSE,
+    covariate_ids = methylKit::getSampleID(sub)
+  )
+}
+
+noleakage_rank_dmrs <- function(diff, n_keep) {
+  diff_df <- if (is.data.frame(diff)) diff else methylKit::getData(diff)
+  if (is.null(diff_df) || nrow(diff_df) == 0) {
+    stop("Differential test returned no regions")
+  }
+  if (!"qvalue" %in% names(diff_df)) {
+    stop("Differential test did not return q-values")
+  }
+  diff_df <- diff_df[order(diff_df$qvalue, -abs(diff_df$meth.diff)), , drop = FALSE]
+  q_ok <- diff_df[!is.na(diff_df$qvalue) & diff_df$qvalue < opt$qval, , drop = FALSE]
+  if (nrow(q_ok) == 0) {
+    stop("No regions passed the q-value filter in this training set")
+  }
+  if (!isTRUE(opt$disable_meth_filter)) {
+    meth_ok <- q_ok[
+      !is.na(q_ok$meth.diff) &
+        (q_ok$meth.diff >= opt$hyper_threshold | q_ok$meth.diff <= opt$hypo_threshold),
+      ,
+      drop = FALSE
+    ]
+    # The all-animal list uses this same cutoff. Padding a short training-set
+    # list with regions that miss it makes the check score a different marker set.
+    if (nrow(meth_ok) == 0) {
+      stop("No regions passed the methylation-difference filter in this training set")
+    }
+    chosen <- meth_ok
+  } else {
+    chosen <- q_ok
+  }
+  n_use <- min(as.integer(n_keep), nrow(chosen))
+  chosen <- chosen[seq_len(n_use), , drop = FALSE]
+  chosen$DMR_ID <- paste0("DMR_", seq_len(nrow(chosen)))
+  chosen
+}
+
+noleakage_methylation <- function(united, chosen) {
+  united_data <- methylKit::getData(united)
+  united_pos <- paste(united_data$chr, united_data$start, united_data$end, sep = ".")
+  sig_pos <- paste(chosen$chr, chosen$start, chosen$end, sep = ".")
+  match_idx <- match(sig_pos, united_pos)
+  if (anyNA(match_idx)) {
+    keep <- !is.na(match_idx)
+    if (!any(keep)) {
+      stop("Selected regions were not found in the united object")
+    }
+    chosen <- chosen[keep, , drop = FALSE]
+    match_idx <- match_idx[keep]
+    chosen$DMR_ID <- paste0("DMR_", seq_len(nrow(chosen)))
+  }
+  perc <- t(methylKit::percMethylation(united[match_idx, ], rowids = TRUE))
+  colnames(perc) <- chosen$DMR_ID
+  rownames(perc) <- methylKit::getSampleID(united)
+  list(regions = chosen, perc = perc)
+}
+
+noleakage_prepare <- function(ml_data_subset, n_markers, global_dmrs) {
+  if (is.null(noleakage_state) || is.null(noleakage_state$united)) {
+    log_msg("[NOLEAK] Skipped. The united methylation object is not available, so this region was loaded from a saved marker matrix.")
+    return(FALSE)
+  }
+  if (!all(c("chr", "start", "end") %in% names(global_dmrs))) {
+    log_msg("[NOLEAK] Skipped. The DMR table has no genomic coordinates.")
+    return(FALSE)
+  }
+  ids <- rownames(ml_data_subset)
+  if (is.null(ids) || any(!nzchar(ids)) || anyDuplicated(ids)) {
+    log_msg("[NOLEAK] Skipped. Sample ids on the methylation matrix are missing.")
+    return(FALSE)
+  }
+  if (!all(ids %in% noleakage_state$sample_ids)) {
+    log_msg("[NOLEAK] Skipped. Sample ids do not match the united object.")
+    return(FALSE)
+  }
+
+  rng_old <- if (exists(".Random.seed", envir = .GlobalEnv)) {
+    get(".Random.seed", envir = .GlobalEnv)
+  } else {
+    NULL
+  }
+  on.exit({
+    if (is.null(rng_old)) {
+      if (exists(".Random.seed", envir = .GlobalEnv)) {
+        rm(".Random.seed", envir = .GlobalEnv)
+      }
+    } else {
+      assign(".Random.seed", rng_old, envir = .GlobalEnv)
+    }
+  }, add = TRUE)
+
+  splits <- list()
+  labels <- ml_data_subset$label
+  if (opt$cv_repeats > 0) {
+    for (fold_idx in seq_len(opt$cv_repeats)) {
+      set.seed(123 + fold_idx * 10)
+      train_idx <- as.integer(createDataPartition(labels, p = 0.6, list = FALSE, times = 1))
+      test_idx <- setdiff(seq_len(nrow(ml_data_subset)), train_idx)
+      splits[[length(splits) + 1]] <- list(
+        cv = "regular", rep = 1L, fold = fold_idx, train = train_idx, test = test_idx
+      )
+    }
+    if (isTRUE(opt$nested_cv)) {
+      n_rep <- opt$nested_cv_repeats
+      if (is.null(n_rep) || n_rep < 1) n_rep <- 1L
+      fold_note <- FALSE
+      for (rep_idx in seq_len(n_rep)) {
+        set.seed(123 + (rep_idx - 1) * 10)
+        n_fold_req <- min(as.integer(opt$cv_repeats), length(labels))
+        folds <- createFolds(labels, k = n_fold_req, list = TRUE)
+        # Small classes do not fill every requested fold. Indexing past
+        # the folds that exist is a subscript error and drops the whole check.
+        if (!fold_note && length(folds) < opt$cv_repeats) {
+          log_msg(paste(
+            "[NOLEAK] Nested CV requested", opt$cv_repeats,
+            "folds. This group size produced", length(folds), "non-empty folds."
+          ))
+          fold_note <- TRUE
+        }
+        for (fold_idx in seq_along(folds)) {
+          test_idx <- as.integer(folds[[fold_idx]])
+          if (length(test_idx) < 1L) next
+          train_idx <- setdiff(seq_len(nrow(ml_data_subset)), test_idx)
+          if (length(train_idx) < 2L) next
+          splits[[length(splits) + 1]] <- list(
+            cv = "nested", rep = rep_idx, fold = fold_idx, train = train_idx, test = test_idx
+          )
+        }
+      }
+    }
+  }
+  if (length(splits) == 0) {
+    log_msg("[NOLEAK] Skipped. There are no cross-validation splits.")
+    return(FALSE)
+  }
+
+  n_cache <- n_markers
+  if (exists("marker_seq_region") && length(marker_seq_region) > 0) {
+    n_cache <- max(n_cache, max(marker_seq_region))
+  }
+
+  log_msg(paste(
+    "[NOLEAK] Differential tests for", length(splits),
+    "training sets, keeping up to", n_cache, "markers. Calls run one after another."
+  ))
+  t0 <- Sys.time()
+  n_called <- 0L
+  n_reused <- 0L
+  marker_log <- list()
+  g_n <- min(n_markers, nrow(global_dmrs))
+  gkey <- noleakage_region_key(global_dmrs[seq_len(g_n), , drop = FALSE])
+
+  for (sp in splits) {
+    train_ids <- ids[sp$train]
+    key <- paste(sort(train_ids), collapse = "\t")
+    cached <- if (exists(key, envir = noleakage_state$cache, inherits = FALSE)) {
+      get(key, envir = noleakage_state$cache, inherits = FALSE)
+    } else {
+      NULL
+    }
+    needs_rank <- is.null(cached) || (
+      isTRUE(cached$ok) &&
+        ncol(cached$perc) < n_cache &&
+        (is.null(cached$asked) || cached$asked < n_cache)
+    )
+    if (needs_rank) {
+      n_called <- n_called + 1L
+      one <- tryCatch(
+        {
+          diff <- noleakage_diff_train(
+            noleakage_state$united, train_ids,
+            noleakage_state$cov_df, noleakage_state$sample_ids
+          )
+          chosen <- noleakage_rank_dmrs(diff, n_cache)
+          extracted <- noleakage_methylation(noleakage_state$united, chosen)
+          list(ok = TRUE, regions = extracted$regions, perc = extracted$perc, asked = n_cache)
+        },
+        error = function(e) {
+          log_msg(paste("[NOLEAK] Training set failed:", e$message))
+          list(ok = FALSE, reason = e$message)
+        }
+      )
+      assign(key, one, envir = noleakage_state$cache)
+      cached <- one
+    } else if (isTRUE(cached$ok)) {
+      n_reused <- n_reused + 1L
+    }
+    if (!isTRUE(cached$ok)) {
+      next
+    }
+    n_use <- min(n_markers, nrow(cached$regions))
+    regs <- cached$regions[seq_len(n_use), , drop = FALSE]
+    in_global <- noleakage_region_key(regs) %in% gkey
+    marker_log[[length(marker_log) + 1]] <- data.frame(
+      cv_type = sp$cv,
+      repetition = sp$rep,
+      fold = sp$fold,
+      train_samples = length(sp$train),
+      test_samples = length(sp$test),
+      dmr_rank = seq_len(n_use),
+      chr = regs$chr,
+      start = regs$start,
+      end = regs$end,
+      strand = if ("strand" %in% names(regs)) regs$strand else NA,
+      meth_diff = regs$meth.diff,
+      qvalue = regs$qvalue,
+      in_all_animal_top = in_global,
+      stringsAsFactors = FALSE
+    )
+  }
+
+  elapsed <- round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1)
+  log_msg(paste(
+    "[NOLEAK] Differential tests finished in", elapsed, "minutes.",
+    n_called, "new calls,", n_reused, "reused from an earlier marker count."
+  ))
+  n_failed <- length(splits) - length(marker_log)
+  if (n_failed > 0) {
+    log_msg(paste(
+      "[NOLEAK]", n_failed, "of", length(splits),
+      "training sets had no region passing the q-value and methylation-difference filters.",
+      "Those folds are left out of the no-leakage accuracy."
+    ))
+  }
+  if (length(marker_log) == 0) {
+    log_msg("[NOLEAK] No training set produced markers. This marker count will not have a check.")
+    return(FALSE)
+  }
+
+  marker_df <- do.call(rbind, marker_log)
+  fold_id <- paste(marker_df$cv_type, marker_df$repetition, marker_df$fold)
+  n_per_fold <- tapply(marker_df$dmr_rank, fold_id, max)
+  n_short <- sum(n_per_fold < n_markers)
+  if (n_short > 0) {
+    log_msg(paste(
+      "[NOLEAK]", n_short, "of", length(n_per_fold),
+      "training sets had fewer than", n_markers,
+      "regions passing both filters. Those folds use only the regions that passed."
+    ))
+  }
+  out_dir <- file.path(opt$output_dir, "marker_selection_check")
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  out_file <- file.path(out_dir, paste0("noleakage_markers_", reg_label, "_", n_markers, "markers.csv"))
+  write.csv(marker_df, out_file, row.names = FALSE)
+  log_msg(paste("[NOLEAK] Saved marker lists:", basename(out_file)))
+
+  for (cv_name in unique(marker_df$cv_type)) {
+    sub <- marker_df[marker_df$cv_type == cv_name, , drop = FALSE]
+    fold_key <- paste(sub$repetition, sub$fold)
+    ov <- tapply(sub$in_all_animal_top, fold_key, mean)
+    assign(paste(n_markers, cv_name), mean(as.numeric(ov)), envir = noleakage_state$overlap)
+    log_msg(paste(
+      "[NOLEAK]", cv_name, "CV, mean share of training-set markers also in the all-animal list:",
+      round(100 * mean(as.numeric(ov)), 1), "%"
+    ))
+  }
+  TRUE
+}
+
+noleakage_feature_split <- function(ml_data_subset, n_markers) {
+  force(ml_data_subset)
+  force(n_markers)
+  function(train_indices, test_indices) {
+    train_indices <- as.integer(train_indices)
+    test_indices <- as.integer(test_indices)
+    train_ids <- rownames(ml_data_subset)[train_indices]
+    test_ids <- rownames(ml_data_subset)[test_indices]
+    key <- paste(sort(train_ids), collapse = "\t")
+    if (!exists(key, envir = noleakage_state$cache, inherits = FALSE)) {
+      stop("No cached differential test for this training set")
+    }
+    cached <- get(key, envir = noleakage_state$cache, inherits = FALSE)
+    if (!isTRUE(cached$ok)) {
+      stop(cached$reason)
+    }
+    n_use <- min(n_markers, ncol(cached$perc))
+    if (n_use < 1) {
+      stop("No markers available for this training set")
+    }
+    cols <- colnames(cached$perc)[seq_len(n_use)]
+    take <- function(sample_ids, idx) {
+      missing <- sample_ids[!sample_ids %in% rownames(cached$perc)]
+      if (length(missing) > 0) {
+        stop("A sample in this fold is missing from the methylation matrix")
+      }
+      x <- as.data.frame(cached$perc[sample_ids, cols, drop = FALSE])
+      rownames(x) <- sample_ids
+      x$label <- factor(ml_data_subset$label[idx], levels = levels(ml_data_subset$label))
+      x
+    }
+    train_df <- take(train_ids, train_indices)
+    test_df <- take(test_ids, test_indices)
+    for (j in seq_len(n_use)) {
+      med <- stats::median(train_df[[j]], na.rm = TRUE)
+      if (!is.finite(med)) med <- 50
+      train_na <- is.na(train_df[[j]])
+      test_na <- is.na(test_df[[j]])
+      if (any(train_na)) train_df[[j]][train_na] <- med
+      if (any(test_na)) test_df[[j]][test_na] <- med
+    }
+    list(train = train_df, test = test_df)
+  }
+}
+
+noleak_summary_value <- function(cvres, field) {
+  if (is.null(cvres) || is.null(cvres$summary)) {
+    return(NA_real_)
+  }
+  value <- cvres$summary[[field]]
+  if (is.null(value) || length(value) == 0) {
+    return(NA_real_)
+  }
+  as.numeric(value)
+}
+
+noleak_overlap <- function(n_markers, cv_name) {
+  if (is.null(noleakage_state) || is.null(noleakage_state$overlap)) {
+    return(NA_real_)
+  }
+  key <- paste(n_markers, cv_name)
+  if (!exists(key, envir = noleakage_state$overlap, inherits = FALSE)) {
+    return(NA_real_)
+  }
+  as.numeric(get(key, envir = noleakage_state$overlap, inherits = FALSE))
+}
+
+bind_result_row <- function(existing, row) {
+  if (is.null(existing) || nrow(existing) == 0) {
+    return(row)
+  }
+  for (nm in setdiff(names(row), names(existing))) {
+    existing[[nm]] <- NA
+  }
+  for (nm in setdiff(names(existing), names(row))) {
+    row[[nm]] <- NA
+  }
+  rbind(existing[, names(row), drop = FALSE], row[, names(row), drop = FALSE])
+}
+
+impute_from_training <- function(train_df, test_df = NULL) {
+  train_df <- as.data.frame(train_df)
+  if (!is.null(test_df)) {
+    test_df <- as.data.frame(test_df)
+  }
+  skip <- c("label", "INTERNAL_ROW_ID")
+  feature_cols <- setdiff(names(train_df), skip)
+  medians <- setNames(rep(NA_real_, length(feature_cols)), feature_cols)
+  for (col in feature_cols) {
+    if (!is.numeric(train_df[[col]])) {
+      next
+    }
+    med <- stats::median(train_df[[col]], na.rm = TRUE)
+    if (!is.finite(med)) {
+      med <- 50
+    }
+    medians[[col]] <- med
+    train_miss <- is.na(train_df[[col]])
+    if (any(train_miss)) {
+      train_df[[col]][train_miss] <- med
+    }
+    if (!is.null(test_df) && col %in% names(test_df) && is.numeric(test_df[[col]])) {
+      test_miss <- is.na(test_df[[col]])
+      if (any(test_miss)) {
+        test_df[[col]][test_miss] <- med
+      }
+    }
+  }
+  list(train = train_df, test = test_df, medians = medians)
 }
 
 
@@ -4572,7 +6753,7 @@ plot_dmr_barplot <- function(dmrs, treatment_groups, output_dir, region_label, n
             ifelse(plot_data$qvalue < 0.05, "*", "ns")
           )
         ),
-        direction = ifelse(plot_data$meth.diff > 0, "Hypermethylated", "Hypomethylated"),
+        direction = methylation_direction(plot_data$meth.diff),
         stringsAsFactors = FALSE
       )
 
@@ -4625,7 +6806,8 @@ plot_dmr_barplot <- function(dmrs, treatment_groups, output_dir, region_label, n
 
 plot_group_methylation_summary <- function(methylation_matrix, treatment_groups,
                                            dmrs, output_dir, region_label, n_markers,
-                                           group_names = NULL, group_colors = NULL) {
+                                           group_names = NULL, group_colors = NULL,
+                                           data_dir = NULL) {
   tryCatch(
     {
       # Validate inputs
@@ -4881,8 +7063,10 @@ plot_group_methylation_summary <- function(methylation_matrix, treatment_groups,
 
       save_plot_universal(p_summary, summary_plot_file, width = 10, height = 8)
 
-      # Save stats
-      summary_stats_file <- file.path(output_dir, paste0(
+      # Save stats beside the other marker tables, not beside the figure
+      stats_home <- if (is.null(data_dir) || !nzchar(data_dir)) output_dir else data_dir
+      dir.create(stats_home, recursive = TRUE, showWarnings = FALSE)
+      summary_stats_file <- file.path(stats_home, paste0(
         "group_methylation_stats_",
         n_markers, "markers.csv"
       ))
@@ -4934,7 +7118,7 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
         group_names_ordered <- levels(actual_labels)
       }
 
-      # CRITICAL FIX: Force evaluation of group_names_ordered to prevent lazy evaluation issues
+      # Force evaluation of group_names_ordered to prevent lazy evaluation issues
       # This must happen immediately after setting group_names_ordered
       group_names_ordered <- as.character(group_names_ordered)
 
@@ -4959,14 +7143,9 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
         log_msg(paste("[ROC] Binary classification:", paste(group_names_ordered, collapse = " vs ")))
 
         # Determine positive and negative classes
-        if (!is.null(positive_class) && positive_class %in% group_names_ordered) {
-          pos_class <- positive_class
-          neg_class <- setdiff(group_names_ordered, positive_class)
-        } else {
-          # Default: SECOND group in ordered list is positive
-          pos_class <- group_names_ordered[2]
-          neg_class <- group_names_ordered[1]
-        }
+        pair_bin <- binary_contrast_classes(classes)
+        pos_class <- pair_bin$positive
+        neg_class <- pair_bin$reference
 
         log_msg(paste("[ROC] Reference (negative):", neg_class))
         log_msg(paste("[ROC] Target (positive):", pos_class))
@@ -5012,8 +7191,10 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
           specificity = roc_obj$specificities
         )
 
+        roc_data <- methylsense_roc_order(roc_data)
+
         p_binary <- ggplot(roc_data, aes(x = 1 - specificity, y = sensitivity)) +
-          geom_line(color = roc_color, size = 1.2) +
+          geom_path(color = roc_color, linewidth = 1.2) +
           geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "gray50") +
           annotate("text",
             x = 0.7, y = 0.3,
@@ -5101,6 +7282,7 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
         # Combine all ROC data with ORDERED factor
         roc_data_combined <- do.call(rbind, all_roc_data)
         roc_data_combined$class <- factor(roc_data_combined$class, levels = group_names_ordered)
+        roc_data_combined <- methylsense_roc_order(roc_data_combined, group = "class")
 
         # Create multi-class ROC plot
           p_multiclass <- ggplot(
@@ -5110,7 +7292,7 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
               color = class, linetype = class
             )
           ) +
-            geom_line(size = 1.2) +
+            geom_path(linewidth = 1.2) +
             geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "gray") +
             scale_color_manual(
               values = color_palette,
@@ -5140,9 +7322,11 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
             theme_methylsense() +
             theme(
               plot.title = element_text(size = 14, face = "bold"),
-              legend.position = "right",
+              legend.position = "bottom",
+              legend.justification = "center",
               legend.text = element_text(size = 10)
             ) +
+            guides(colour = guide_legend(nrow = 1), linetype = guide_legend(nrow = 1)) +
             coord_equal() +
             xlim(0, 1) +
             ylim(0, 1)
@@ -5221,13 +7405,9 @@ plot_pr_curves <- function(pred_prob, actual_labels, model_name, output_dir,
 
       if (n_classes == 2) {
         # Binary PR curve
-        if (!is.null(positive_class) && positive_class %in% group_names_ordered) {
-          pos_class <- positive_class
-          neg_class <- setdiff(group_names_ordered, positive_class)
-        } else {
-          pos_class <- group_names_ordered[2]
-          neg_class <- group_names_ordered[1]
-        }
+        pair_bin <- binary_contrast_classes(group_names_ordered)
+        pos_class <- pair_bin$positive
+        neg_class <- pair_bin$reference
 
         log_msg(paste("[PR] Binary - Positive class:", pos_class))
 
@@ -5382,7 +7562,7 @@ plot_pr_curves <- function(pred_prob, actual_labels, model_name, output_dir,
 }
 
 # ================================================================================
-# PREDICTION PROBABILITY RIDGE PLOTS - FIXED VERSION WITH ERROR HANDLING
+# PREDICTION PROBABILITY RIDGE PLOTS
 # ================================================================================
 
 plot_prediction_probabilities <- function(pred_prob, actual_labels, model_name,
@@ -5518,7 +7698,7 @@ plot_prediction_probabilities <- function(pred_prob, actual_labels, model_name,
         log_msg(paste("    ", class_name, ":", actual_class_table[class_name], "rows"))
       }
 
-      # ===== PLOT 1: SIMPLE RIDGE PLOT (FIXED VERSION) =====
+      # ===== PLOT 1: SIMPLE RIDGE PLOT =====
       if (requireNamespace("ggridges", quietly = TRUE)) {
         tryCatch(
           {
@@ -5604,7 +7784,7 @@ plot_prediction_probabilities <- function(pred_prob, actual_labels, model_name,
         log_msg("[WARN] ggridges package not available - skipping ridge plots")
       }
 
-      # ===== PLOT 2: RIDGE PLOT WITH JITTERED POINTS (FIXED VERSION) =====
+      # ===== PLOT 2: RIDGE PLOT WITH JITTERED POINTS =====
       if (requireNamespace("ggridges", quietly = TRUE)) {
         tryCatch(
           {
@@ -5999,6 +8179,118 @@ plot_prediction_probabilities <- function(pred_prob, actual_labels, model_name,
 # STANDARD CV VISUALIZATION SUITE
 # ================================================================================
 
+plot_noleak_comparison <- function(cv_regular, cv_regular_noleak, cv_nested, cv_nested_noleak,
+                                   model_name, output_dir, n_markers) {
+  pairs <- list(
+    list(cv = "Monte Carlo", all = cv_regular, train = cv_regular_noleak),
+    list(cv = "Nested", all = cv_nested, train = cv_nested_noleak)
+  )
+  pairs <- Filter(function(p) {
+    !is.null(p$all) && !is.null(p$all$summary) &&
+      !is.null(p$train) && !is.null(p$train$summary)
+  }, pairs)
+  if (length(pairs) == 0L) {
+    return(NULL)
+  }
+
+  metric_row <- function(pair, source, res, metric, mean_field, lo_field, hi_field) {
+    sm <- res$summary
+    mean_val <- sm[[mean_field]]
+    lo <- sm[[lo_field]]
+    hi <- sm[[hi_field]]
+    if (is.null(mean_val) || length(mean_val) == 0L || !is.finite(mean_val)) {
+      return(NULL)
+    }
+    if (is.null(lo) || !is.finite(lo)) lo <- mean_val
+    if (is.null(hi) || !is.finite(hi)) hi <- mean_val
+    data.frame(
+      cv = pair$cv, markers = source, metric = metric,
+      mean = mean_val, lo = lo, hi = hi,
+      stringsAsFactors = FALSE
+    )
+  }
+
+  rows <- list()
+  for (pair in pairs) {
+    rows[[length(rows) + 1L]] <- metric_row(pair, "All animals", pair$all, "Accuracy", "mean_accuracy", "accuracy_95ci_lower", "accuracy_95ci_upper")
+    rows[[length(rows) + 1L]] <- metric_row(pair, "Training set", pair$train, "Accuracy", "mean_accuracy", "accuracy_95ci_lower", "accuracy_95ci_upper")
+    rows[[length(rows) + 1L]] <- metric_row(pair, "All animals", pair$all, "AUC", "mean_auc", "auc_95ci_lower", "auc_95ci_upper")
+    rows[[length(rows) + 1L]] <- metric_row(pair, "Training set", pair$train, "AUC", "mean_auc", "auc_95ci_lower", "auc_95ci_upper")
+  }
+  rows <- rows[!vapply(rows, is.null, logical(1))]
+  if (length(rows) == 0L) {
+    return(NULL)
+  }
+  summary_df <- do.call(rbind, rows)
+  summary_df$markers <- factor(summary_df$markers, levels = c("All animals", "Training set"))
+  summary_df$cv <- factor(summary_df$cv, levels = c("Monte Carlo", "Nested"))
+
+  cv_dir <- file.path(output_dir, "repeated_splits", "plots")
+  dir.create(cv_dir, recursive = TRUE, showWarnings = FALSE)
+  ms_theme <- if (exists("theme_methylsense", mode = "function")) theme_methylsense() else ggplot2::theme_bw(base_size = 12)
+  plot_files <- list()
+
+  summary_plot <- ggplot2::ggplot(summary_df, ggplot2::aes(x = cv, y = mean, colour = markers)) +
+    ggplot2::geom_pointrange(
+      ggplot2::aes(ymin = lo, ymax = hi),
+      position = ggplot2::position_dodge(width = 0.4),
+      size = 0.7
+    ) +
+    ggplot2::facet_wrap(~metric, nrow = 1) +
+    ggplot2::scale_colour_manual(values = c("All animals" = "#1b4f72", "Training set" = "#b9770e")) +
+    ggplot2::coord_cartesian(ylim = c(0, 1)) +
+    ggplot2::labs(
+      title = paste("Leakage check:", model_name, "with", n_markers, "markers"),
+      subtitle = "Mean and 95% interval. Training-set markers were chosen without the held-out animals.",
+      x = NULL, y = NULL, colour = "Markers"
+    ) +
+    ms_theme
+  summary_path <- file.path(cv_dir, paste0("noleak_comparison_", model_name, "_", n_markers, "markers"))
+  save_plot_universal(summary_plot, summary_path, width = 8, height = 4.5)
+  plot_files$summary <- summary_path
+
+  fold_rows <- list()
+  for (pair in pairs) {
+    all_folds <- pair$all$fold_results
+    train_folds <- pair$train$fold_results
+    if (is.null(all_folds) || is.null(train_folds)) next
+    n <- min(nrow(all_folds), nrow(train_folds))
+    if (n < 1L) next
+    fold_rows[[length(fold_rows) + 1L]] <- data.frame(
+      cv = pair$cv,
+      fold = seq_len(n),
+      all_animals = all_folds$accuracy[seq_len(n)],
+      training_set = train_folds$accuracy[seq_len(n)],
+      stringsAsFactors = FALSE
+    )
+  }
+  if (length(fold_rows) > 0L) {
+    fold_df <- do.call(rbind, fold_rows)
+    fold_long <- rbind(
+      data.frame(cv = fold_df$cv, fold = fold_df$fold, markers = "All animals", accuracy = fold_df$all_animals),
+      data.frame(cv = fold_df$cv, fold = fold_df$fold, markers = "Training set", accuracy = fold_df$training_set)
+    )
+    fold_long$markers <- factor(fold_long$markers, levels = c("All animals", "Training set"))
+    fold_plot <- ggplot2::ggplot(fold_long, ggplot2::aes(x = fold, y = accuracy, colour = markers, group = markers)) +
+      ggplot2::geom_line(size = 0.6) +
+      ggplot2::geom_point(size = 2) +
+      ggplot2::facet_wrap(~cv, nrow = 1) +
+      ggplot2::scale_colour_manual(values = c("All animals" = "#1b4f72", "Training set" = "#b9770e")) +
+      ggplot2::coord_cartesian(ylim = c(0, 1)) +
+      ggplot2::labs(
+        title = paste("Accuracy by repeat:", model_name, "with", n_markers, "markers"),
+        x = "Repeat", y = "Accuracy", colour = "Markers"
+      ) +
+      ms_theme
+    fold_path <- file.path(cv_dir, paste0("noleak_folds_", model_name, "_", n_markers, "markers"))
+    save_plot_universal(fold_plot, fold_path, width = 8, height = 4.5)
+    plot_files$folds <- fold_path
+  }
+
+  log_msg(paste("[PLOT] Leakage comparison saved in repeated_splits/plots for", model_name))
+  plot_files
+}
+
 plot_standard_cv_results <- function(cv_result_regular,
                                      model_name, output_dir, region_label, n_markers) {
   if (is.null(cv_result_regular)) {
@@ -6009,7 +8301,7 @@ plot_standard_cv_results <- function(cv_result_regular,
   log_msg("[PLOT] Creating standard CV visualisation suite...")
 
   # Create standard CV output directory
-  standard_dir <- file.path(output_dir, "standard_cv_visualisations")
+  standard_dir <- file.path(output_dir, "repeated_splits", "plots", "monte_carlo")
   dir.create(standard_dir, showWarnings = FALSE, recursive = TRUE)
 
   plot_files <- list()
@@ -6050,8 +8342,18 @@ plot_standard_cv_results <- function(cv_result_regular,
           cv_result_regular$summary$sd_auc
         )
       )
-      ci_data$ci_lower <- ci_data$mean_val - 1.96 * ci_data$sd_val / sqrt(n_folds)
-      ci_data$ci_upper <- ci_data$mean_val + 1.96 * ci_data$sd_val / sqrt(n_folds)
+      ci_data$ci_lower <- c(
+        cv_result_regular$summary$accuracy_95ci_lower,
+        cv_result_regular$summary$sensitivity_95ci_lower,
+        cv_result_regular$summary$specificity_95ci_lower,
+        cv_result_regular$summary$auc_95ci_lower
+      )
+      ci_data$ci_upper <- c(
+        cv_result_regular$summary$accuracy_95ci_upper,
+        cv_result_regular$summary$sensitivity_95ci_upper,
+        cv_result_regular$summary$specificity_95ci_upper,
+        cv_result_regular$summary$auc_95ci_upper
+      )
       ci_data$label <- sprintf(
         "Mean: %.2f [%.2f-%.2f]",
         ci_data$mean_val, ci_data$ci_lower, ci_data$ci_upper
@@ -6184,7 +8486,7 @@ plot_nested_cv_results <- function(cv_result_regular, cv_result_nested,
   log_msg("[PLOT] Creating nested CV visualisation suite...")
 
   # Create nested CV output directory
-  nested_dir <- file.path(output_dir, "nested_cv_visualisations")
+  nested_dir <- file.path(output_dir, "repeated_splits", "plots", "nested")
   dir.create(nested_dir, showWarnings = FALSE, recursive = TRUE)
 
   plot_files <- list()
@@ -6204,17 +8506,13 @@ plot_nested_cv_results <- function(cv_result_regular, cv_result_nested,
           ),
           Lower = c(
             cv_result_regular$summary$accuracy_95ci_lower, cv_result_nested$summary$accuracy_95ci_lower,
-            cv_result_regular$summary$mean_sensitivity - 1.96 * cv_result_regular$summary$sd_sensitivity / sqrt(nrow(cv_result_regular$fold_results)),
-            cv_result_nested$summary$mean_sensitivity - 1.96 * cv_result_nested$summary$sd_sensitivity / sqrt(nrow(cv_result_nested$fold_results)),
-            cv_result_regular$summary$mean_specificity - 1.96 * cv_result_regular$summary$sd_specificity / sqrt(nrow(cv_result_regular$fold_results)),
-            cv_result_nested$summary$mean_specificity - 1.96 * cv_result_nested$summary$sd_specificity / sqrt(nrow(cv_result_nested$fold_results))
+            cv_result_regular$summary$sensitivity_95ci_lower, cv_result_nested$summary$sensitivity_95ci_lower,
+            cv_result_regular$summary$specificity_95ci_lower, cv_result_nested$summary$specificity_95ci_lower
           ),
           Upper = c(
             cv_result_regular$summary$accuracy_95ci_upper, cv_result_nested$summary$accuracy_95ci_upper,
-            cv_result_regular$summary$mean_sensitivity + 1.96 * cv_result_regular$summary$sd_sensitivity / sqrt(nrow(cv_result_regular$fold_results)),
-            cv_result_nested$summary$mean_sensitivity + 1.96 * cv_result_nested$summary$sd_sensitivity / sqrt(nrow(cv_result_nested$fold_results)),
-            cv_result_regular$summary$mean_specificity + 1.96 * cv_result_regular$summary$sd_specificity / sqrt(nrow(cv_result_regular$fold_results)),
-            cv_result_nested$summary$mean_specificity + 1.96 * cv_result_nested$summary$sd_specificity / sqrt(nrow(cv_result_nested$fold_results))
+            cv_result_regular$summary$sensitivity_95ci_upper, cv_result_nested$summary$sensitivity_95ci_upper,
+            cv_result_regular$summary$specificity_95ci_upper, cv_result_nested$summary$specificity_95ci_upper
           ),
           CV_Type = factor(rep(c("Regular CV", "Nested CV"), 3),
             levels = c("Regular CV", "Nested CV")
@@ -6242,14 +8540,14 @@ plot_nested_cv_results <- function(cv_result_regular, cv_result_nested,
             values = c("Regular CV" = "#4575b4", "Nested CV" = "#d73027"),
             labels = c(
               "Regular CV" = "Regular CV (may be optimistic)",
-              "Nested CV" = "Nested CV (unbiased estimate)"
+              "Nested CV" = "Nested CV (model retuned per fold)"
             )
           ) +
           scale_shape_manual(
             values = c("Regular CV" = 16, "Nested CV" = 17),
             labels = c(
               "Regular CV" = "Regular CV (may be optimistic)",
-              "Nested CV" = "Nested CV (unbiased estimate)"
+              "Nested CV" = "Nested CV (model retuned per fold)"
             )
           ) +
           labs(
@@ -6313,6 +8611,7 @@ plot_nested_cv_results <- function(cv_result_regular, cv_result_nested,
           all_roc_data <- do.call(rbind, roc_list)
 
           if (!is.null(all_roc_data) && nrow(all_roc_data) > 0) {
+          all_roc_data <- methylsense_roc_order(all_roc_data, group = "fold")
           p_nested_roc <- ggplot(
             all_roc_data,
             aes(
@@ -6320,7 +8619,7 @@ plot_nested_cv_results <- function(cv_result_regular, cv_result_nested,
               group = fold, color = fold
             )
           ) +
-            geom_line(alpha = 0.6, size = 1) +
+            geom_path(alpha = 0.6, linewidth = 1) +
             geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "gray50") +
             annotate("text",
               x = 0.7, y = 0.3,
@@ -6346,7 +8645,8 @@ plot_nested_cv_results <- function(cv_result_regular, cv_result_nested,
             theme_methylsense() +
             theme(
               plot.title = element_text(size = 14, face = "bold"),
-              legend.position = "right"
+              legend.position = "bottom",
+              legend.justification = "center"
             ) +
             coord_equal() +
             xlim(0, 1) +
@@ -6406,8 +8706,18 @@ plot_nested_cv_results <- function(cv_result_regular, cv_result_nested,
           cv_result_nested$summary$sd_auc
         )
       )
-      ci_data$ci_lower <- ci_data$mean_val - 1.96 * ci_data$sd_val / sqrt(n_folds)
-      ci_data$ci_upper <- ci_data$mean_val + 1.96 * ci_data$sd_val / sqrt(n_folds)
+      ci_data$ci_lower <- c(
+        cv_result_nested$summary$accuracy_95ci_lower,
+        cv_result_nested$summary$sensitivity_95ci_lower,
+        cv_result_nested$summary$specificity_95ci_lower,
+        cv_result_nested$summary$auc_95ci_lower
+      )
+      ci_data$ci_upper <- c(
+        cv_result_nested$summary$accuracy_95ci_upper,
+        cv_result_nested$summary$sensitivity_95ci_upper,
+        cv_result_nested$summary$specificity_95ci_upper,
+        cv_result_nested$summary$auc_95ci_upper
+      )
       ci_data$label <- sprintf(
         "Mean: %.2f [%.2f-%.2f]",
         ci_data$mean_val, ci_data$ci_lower, ci_data$ci_upper
@@ -6638,7 +8948,10 @@ plot_random_forest_viz <- function(model_fit, train_data, dmrs, output_dir, regi
               dmr_idx <- which(dmrs$DMR_ID == feat_name)
               if (length(dmr_idx) > 0) {
                 importance_data$Meth_Diff[i] <- dmrs$meth.diff[dmr_idx[1]]
-                importance_data$Direction[i] <- ifelse(dmrs$meth.diff[dmr_idx[1]] > 0, "Hyper", "Hypo")
+                importance_data$Direction[i] <- methylation_direction(dmrs$meth.diff[dmr_idx[1]])
+                if (!isTRUE(opt$omnibus)) {
+                  importance_data$Direction[i] <- ifelse(dmrs$meth.diff[dmr_idx[1]] > 0, "Hyper", "Hypo")
+                }
               }
             }
           }
@@ -6694,10 +9007,11 @@ plot_random_forest_viz <- function(model_fit, train_data, dmrs, output_dir, regi
               plot_dpi <- 300
             }
 
-            if (plot_formats == "all") {
+            plot_formats <- as.character(plot_formats)
+            if (length(plot_formats) == 1L && !is.na(plot_formats) && plot_formats == "all") {
               formats_to_save <- c("png", "jpeg", "svg")
             } else {
-              formats_to_save <- unlist(strsplit(plot_formats, ","))
+              formats_to_save <- trimws(unlist(strsplit(plot_formats, ",")))
               formats_to_save <- trimws(formats_to_save)
             }
 
@@ -6795,10 +9109,11 @@ plot_random_forest_viz <- function(model_fit, train_data, dmrs, output_dir, regi
               plot_dpi <- 300
             }
 
-            if (plot_formats == "all") {
+            plot_formats <- as.character(plot_formats)
+            if (length(plot_formats) == 1L && !is.na(plot_formats) && plot_formats == "all") {
               formats_to_save <- c("png", "jpeg", "svg")
             } else {
-              formats_to_save <- unlist(strsplit(plot_formats, ","))
+              formats_to_save <- trimws(unlist(strsplit(plot_formats, ",")))
               formats_to_save <- trimws(formats_to_save)
             }
 
@@ -6928,7 +9243,7 @@ plot_random_forest_viz <- function(model_fit, train_data, dmrs, output_dir, regi
 }
 
 plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
-                                     output_dir, region_label, n_markers) {
+                                     output_dir, region_label, n_markers, data_dir = NULL) {
   tryCatch(
     {
       # ===== GET GROUP ORDER AND COLORS =====
@@ -7075,8 +9390,10 @@ plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
           dmr_directions <- dmrs$direction[1:ncol(methylation_matrix)]
 
           # Simplify the labels for heatmap (remove the "_in_ClassName" part)
-          simplified_directions <- ifelse(grepl("Hypermethylated", dmr_directions),
-            "Hyper", "Hypo"
+          simplified_directions <- ifelse(
+            grepl("^Any_group", dmr_directions),
+            "Any",
+            ifelse(grepl("^Hypermethylated", dmr_directions), "Hyper", "Hypo")
           )
 
           annotation_row <- data.frame(
@@ -7087,7 +9404,8 @@ plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
           log_msg(paste("[HEATMAP] Using corrected DMR directions from dmrs$direction"))
           log_msg(paste(
             "          Hyper:", sum(simplified_directions == "Hyper"),
-            "| Hypo:", sum(simplified_directions == "Hypo")
+            "| Hypo:", sum(simplified_directions == "Hypo"),
+            "| Any:", sum(simplified_directions == "Any")
           ))
         } else {
           # Fallback: use raw meth.diff (but warn user)
@@ -7115,119 +9433,74 @@ plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
         heatmap_matrix[is.na(heatmap_matrix)] <- median_val
       }
 
-      # Create heatmap file path (base name without extension)
+      # One legend, under the plot. Group names are the column strips,
+      # and Hyper or Hypo is written on the row label.
       plot_file_base <- file.path(output_dir, paste0("methylation_heatmap_", n_markers, "markers"))
-
-      # Get plot settings from global opt
-      if (exists("opt", envir = .GlobalEnv)) {
-        opt_global <- get("opt", envir = .GlobalEnv)
-        plot_formats <- opt_global$plot_format
-        plot_dpi <- opt_global$plot_dpi
-      } else {
-        plot_formats <- "png"
-        plot_dpi <- 300
+      z_mat <- heatmap_matrix
+      for (i in seq_len(nrow(z_mat))) {
+        row_sd <- stats::sd(z_mat[i, ], na.rm = TRUE)
+        row_mean <- mean(z_mat[i, ], na.rm = TRUE)
+        z_mat[i, ] <- if (is.na(row_sd) || row_sd == 0) 0 else (z_mat[i, ] - row_mean) / row_sd
       }
-
-      # Parse formats
-      if (plot_formats == "all") {
-        formats_to_save <- c("png", "jpeg", "svg")
-      } else {
-        formats_to_save <- unlist(strsplit(plot_formats, ","))
-        formats_to_save <- trimws(formats_to_save)
+      if (nrow(z_mat) > 1L) {
+        z_mat <- z_mat[hclust(dist(z_mat), method = "ward.D2")$order, , drop = FALSE]
       }
-
-      saved_files <- list()
-
-      # Calculate dimensions
-      plot_width <- max(8, ncol(heatmap_matrix) * 0.3)
-      plot_height <- max(6, nrow(heatmap_matrix) * 0.2)
-
-      # Generate heatmap for each format
-      for (format in formats_to_save) {
-        format <- tolower(format)
-
-        tryCatch(
-          {
-            if (format == "png") {
-              plot_file <- paste0(plot_file_base, ".png")
-              pheatmap(
-                heatmap_matrix,
-                annotation_col = annotation_col,
-                annotation_row = annotation_row,
-                annotation_colors = annotation_colors,
-                clustering_distance_rows = "euclidean",
-                clustering_distance_cols = "euclidean",
-                clustering_method = "ward.D2",
-                color = colorRampPalette(c("#4575b4", "white", "#d73027"))(100),
-                scale = "row",
-                show_rownames = TRUE,
-                show_colnames = TRUE,
-                fontsize = 10,
-                fontsize_row = 8,
-                fontsize_col = 8,
-                angle_col = "45",
-                main = paste("Methylation Heatmap -", region_label, "\n", n_markers, "Top DMRs"),
-                filename = plot_file,
-                width = plot_width,
-                height = plot_height
-              )
-              saved_files$png <- plot_file
-              verbose_msg(paste("  Saved heatmap PNG", paste0(plot_dpi, "dpi:"), basename(plot_file)))
-            } else if (format == "jpeg" || format == "jpg") {
-              plot_file <- paste0(plot_file_base, ".jpeg")
-              jpeg(plot_file, width = plot_width, height = plot_height, units = "in", res = plot_dpi, quality = 95)
-              print(pheatmap(
-                heatmap_matrix,
-                annotation_col = annotation_col,
-                annotation_row = annotation_row,
-                annotation_colors = annotation_colors,
-                clustering_distance_rows = "euclidean",
-                clustering_distance_cols = "euclidean",
-                clustering_method = "ward.D2",
-                color = colorRampPalette(c("#4575b4", "white", "#d73027"))(100),
-                scale = "row",
-                show_rownames = TRUE,
-                show_colnames = TRUE,
-                fontsize = 10,
-                fontsize_row = 8,
-                fontsize_col = 8,
-                angle_col = "45",
-                main = paste("Methylation Heatmap -", region_label, "\n", n_markers, "Top DMRs")
-              ))
-              dev.off()
-              saved_files$jpeg <- plot_file
-              verbose_msg(paste("  Saved heatmap JPEG", paste0(plot_dpi, "dpi:"), basename(plot_file)))
-            } else if (format == "svg") {
-              plot_file <- paste0(plot_file_base, ".svg")
-              svg(plot_file, width = plot_width, height = plot_height)
-              print(pheatmap(
-                heatmap_matrix,
-                annotation_col = annotation_col,
-                annotation_row = annotation_row,
-                annotation_colors = annotation_colors,
-                clustering_distance_rows = "euclidean",
-                clustering_distance_cols = "euclidean",
-                clustering_method = "ward.D2",
-                color = colorRampPalette(c("#4575b4", "white", "#d73027"))(100),
-                scale = "row",
-                show_rownames = TRUE,
-                show_colnames = TRUE,
-                fontsize = 10,
-                fontsize_row = 8,
-                fontsize_col = 8,
-                angle_col = "45",
-                main = paste("Methylation Heatmap -", region_label, "\n", n_markers, "Top DMRs")
-              ))
-              dev.off()
-              saved_files$svg <- plot_file
-              verbose_msg(paste("  Saved heatmap SVG (vector):", basename(plot_file)))
-            }
-          },
-          error = function(e) {
-            log_warning(paste("Failed to save heatmap as", format, ":", e$message), "Plotting")
-          }
+      sample_ids <- colnames(z_mat)
+      group_of <- setNames(as.character(annotation_col[sample_ids, "Group"]), sample_ids)
+      sample_order <- character()
+      for (g in group_names_ordered) {
+        ids <- sample_ids[group_of[sample_ids] == g]
+        if (length(ids) > 1L) {
+          ids <- ids[hclust(dist(t(z_mat[, ids, drop = FALSE])), method = "ward.D2")$order]
+        }
+        sample_order <- c(sample_order, ids)
+      }
+      dir_prefix <- if (!is.null(annotation_row)) {
+        as.character(annotation_row[rownames(z_mat), "Direction"])
+      } else {
+        rep("", nrow(z_mat))
+      }
+      marker_label <- ifelse(
+        !is.na(dir_prefix) & nzchar(dir_prefix),
+        paste(dir_prefix, rownames(z_mat)),
+        rownames(z_mat)
+      )
+      heat_long <- data.frame(
+        Marker = factor(rep(marker_label, times = length(sample_order)), levels = rev(marker_label)),
+        Sample = factor(rep(sample_order, each = nrow(z_mat)), levels = sample_order),
+        Group = factor(group_of[rep(sample_order, each = nrow(z_mat))], levels = group_names_ordered),
+        Z = as.vector(z_mat[, sample_order, drop = FALSE]),
+        stringsAsFactors = FALSE
+      )
+      window_bit <- console_window_size(region_label)
+      heat_title <- if (nzchar(window_bit)) {
+        sprintf("Methylation, %s markers, %s", n_markers, window_bit)
+      } else {
+        sprintf("Methylation, %s markers", n_markers)
+      }
+      heat_plot <- ggplot2::ggplot(heat_long, ggplot2::aes(Sample, Marker, fill = Z)) +
+        ggplot2::geom_tile() +
+        ggplot2::facet_grid(~Group, scales = "free_x", space = "free_x") +
+        ggplot2::scale_fill_gradient2(
+          low = "#4575b4", mid = "white", high = "#d73027", midpoint = 0,
+          name = "Row z-score"
+        ) +
+        ggplot2::labs(title = heat_title, x = NULL, y = NULL) +
+        ggplot2::theme_bw(base_size = 11) +
+        ggplot2::theme(
+          axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5, size = 7),
+          axis.text.y = ggplot2::element_text(size = 7),
+          strip.text = ggplot2::element_text(size = 9, face = "bold"),
+          legend.position = "bottom",
+          panel.grid = ggplot2::element_blank(),
+          panel.spacing = grid::unit(0.45, "lines"),
+          plot.title = ggplot2::element_text(size = 12)
         )
-      }
+      saved_files <- save_plot_universal(
+        heat_plot, paste0(plot_file_base, ".png"),
+        width = max(8, length(sample_order) * 0.28 + 2),
+        height = max(6, nrow(z_mat) * 0.32 + 1.6)
+      )
 
       # ===== NEW: EXPORT HEATMAP DATA TO CSV (FINAL FIX) =====
       tryCatch(
@@ -7260,7 +9533,7 @@ plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
           log_msg(paste("[DEBUG] Common samples:", length(common_samples)))
 
           if (length(common_samples) > 0 && length(common_samples) == nrow(heatmap_export_data)) {
-            # CRITICAL FIX: Convert factor to character FIRST, then subset
+            # Convert factor to character FIRST, then subset
             group_vector <- as.character(annotation_col$Group)
             names(group_vector) <- rownames(annotation_col)
 
@@ -7293,7 +9566,12 @@ plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
           heatmap_export_data <- heatmap_export_data[, c(metadata_cols, dmr_cols)]
 
           # Save to CSV
-          heatmap_data_file <- paste0(tools::file_path_sans_ext(plot_file_base), "_DATA.csv")
+          data_home <- if (is.null(data_dir) || !nzchar(data_dir)) dirname(plot_file_base) else data_dir
+          dir.create(data_home, recursive = TRUE, showWarnings = FALSE)
+          heatmap_data_file <- file.path(
+            data_home,
+            paste0(basename(tools::file_path_sans_ext(plot_file_base)), "_DATA.csv")
+          )
           write.csv(heatmap_export_data, heatmap_data_file, row.names = FALSE)
 
           log_msg(paste("[DATA] Heatmap data exported:", basename(heatmap_data_file)))
@@ -7369,64 +9647,14 @@ regionStats <- function(methylRawList_obj, regions_gr, column = "perc.meth") {
   return(result_matrix)
 }
 
-# ---------------------------
-# WINDOW GENERATION FUNCTIONS
-# ---------------------------
-# MethylSense requires pre-computed genomic regions via --window_file.
-# Users must provide their own BED files (e.g., from GenomeToWindows).
-# See: github.com/markusdrag/GenomeToWindows
-# ---------------------------
-
-# Stub functions — MethylSense expects pre-computed BED files
-extract_cpg_positions <- function(meth_list) {
-  stop(
-    "ERROR: Automated CpG extraction is not supported.\n",
-    "       Please provide genomic regions via --window_file or --region_dir.\n",
-    "       Use GenomeToWindows (github.com/markusdrag/GenomeToWindows) to generate windowed regions."
-  )
-}
-
-create_tiled_windows <- function(cpg_positions, window_size, min_cpgs) {
-  stop(
-    "ERROR: Automated window generation is not supported.\n",
-    "       Please provide genomic regions via --window_file or --region_dir.\n",
-    "       Use GenomeToWindows (github.com/markusdrag/GenomeToWindows) to generate windowed regions."
-  )
-}
-
-create_sliding_windows <- function(cpg_positions, window_size, min_cpgs, step_size = NULL) {
-  stop(
-    "ERROR: Automated window generation is not supported.\n",
-    "       Please provide genomic regions via --window_file or --region_dir.\n",
-    "       Use GenomeToWindows (github.com/markusdrag/GenomeToWindows) to generate windowed regions."
-  )
-}
-
-create_adaptive_windows <- function(cpg_positions, target_size, min_cpgs, output_dir = ".") {
-  stop(
-    "ERROR: Automated window generation is not supported.\n",
-    "       Please provide genomic regions via --window_file or --region_dir.\n",
-    "       Use GenomeToWindows (github.com/markusdrag/GenomeToWindows) to generate windowed regions."
-  )
-}
-
-generate_windows_from_methylation <- function(meth_list, window_sizes, strategy, min_cpgs, output_dir = ".") {
-  stop(
-    "ERROR: Automated window generation is not supported.\n",
-    "       Please provide genomic regions via --window_file or --region_dir.\n",
-    "\n",
-    "       Tools for generating BED files:\n",
-    "         GenomeToWindows: github.com/markusdrag/GenomeToWindows\n",
-    "         NanoporeToBED-Pipeline: github.com/markusdrag/NanoporeToBED-Pipeline"
-  )
-}
-
+# Genomic windows are read from the BED file given with --window_file or --region_dir.
 
 # Function to create detailed cache metadata
 create_cache_metadata <- function(meth, gr, min_coverage, cache_key, rc_object = NULL) {
   metadata <- list(
     cache_key = cache_key,
     created_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
+    methylsense_version = METHYLSENSE_VERSION,
     script_version = SCRIPT_VERSION,
 
     # Methylation data info
@@ -7672,6 +9900,7 @@ regionCounts_with_cache <- function(meth, gr, min_coverage, cache_dir) {
 
   if (!is.null(rc_cached)) {
     log_analysis_step("Using cached regionCounts", "cache hit - saved 6-7 minutes!")
+    boot_msg(format(Sys.time(), "%H:%M:%S"), "  Using saved CpG counts for this window set.")
     return(rc_cached)
   }
 
@@ -7679,6 +9908,11 @@ regionCounts_with_cache <- function(meth, gr, min_coverage, cache_dir) {
   log_analysis_step(
     "Cache miss - computing regionCounts",
     "this will take 6-7 minutes but will be cached for future runs"
+  )
+  boot_msg(
+    format(Sys.time(), "%H:%M:%S"),
+    "  Counting CpGs in ", length(gr), " windows across ", length(meth),
+    " samples. No saved counts for this window set."
   )
 
   rc_start <- Sys.time()
@@ -7692,6 +9926,10 @@ regionCounts_with_cache <- function(meth, gr, min_coverage, cache_dir) {
   log_analysis_step(
     "regionCounts computation complete",
     paste(length(rc), "samples processed in", rc_time, "minutes")
+  )
+  boot_msg(
+    format(Sys.time(), "%H:%M:%S"),
+    "  CpG counts finished in ", rc_time, " min."
   )
 
   # Save to cache for future use
@@ -7730,10 +9968,9 @@ if (!is.null(opt$train_test_file)) {
 }
 
 # ============================================================================
-# STRATEGY VALIDATION
+# BED WINDOWS
 # ============================================================================
-# MethylSense uses the "traditional" approach: analysis of user-provided
-# genomic regions (BED format). This requires:
+# MethylSense analyses genomic regions from a BED file. This requires:
 #   --window_file <path/to/regions.bed>  OR
 #   --region_dir <path/to/bed_directory>
 #
@@ -7745,18 +9982,15 @@ if (!is.null(opt$train_test_file)) {
 #     https://github.com/markusdrag/NanoporeToBED-Pipeline
 # ============================================================================
 
-# Only "traditional" strategy is available
-if (opt$strategy != "traditional") {
+# Windows come from the BED file supplied for this run.
+if (bed_label != "bed") {
   stop(
     "\n",
     "═══════════════════════════════════════════════════════════════════════════\n",
-    "  ERROR: Invalid Strategy\n",
+    "  ERROR: A BED file is required\n",
     "═══════════════════════════════════════════════════════════════════════════\n",
     "\n",
-    "  This version of MethylSense only supports the 'traditional' strategy.\n",
-    "\n",
-    "  Strategy: traditional\n",
-    "    Analyses user-provided genomic regions in BED format.\n",
+    "  MethylSense reads the genomic windows from a BED file.\n",
     "\n",
     "  Required input (choose one):\n",
     "    --window_file <path/to/regions.bed>\n",
@@ -7771,141 +10005,12 @@ if (opt$strategy != "traditional") {
     "\n",
     "    • NanoporeToBED-Pipeline - Convert Nanopore modBAM to BED\n",
     "      https://github.com/markusdrag/NanoporeToBED-Pipeline\n",
-    "\n",
-    "  You specified: --strategy ", opt$strategy, "\n",
-    "  Please use: --strategy traditional (or omit --strategy, as it defaults to traditional)\n",
     "═══════════════════════════════════════════════════════════════════════════\n"
   )
 }
 
-# Confirm strategy is traditional
-opt$strategy <- "traditional"
-
-# Set up parameters based on strategy
-# REPLACE THE ENTIRE TRADITIONAL STRATEGY SECTION (around line 400) WITH THIS:
-
-if (opt$strategy == "traditional") {
-  # Traditional approach - use pre-made BED files
-  region_files <- NULL
-
-  # Check if single window file is specified
-  if (!is.null(opt$window_file)) {
-    # Use single specified file
-    if (!file.exists(opt$window_file)) {
-      stop(paste("[ERROR] Window file does not exist:", opt$window_file))
-    }
-
-    if (!grepl("\\.bed$", tolower(opt$window_file))) {
-      stop(paste("[ERROR] Window file must be a .bed file:", opt$window_file))
-    }
-
-    region_files <- opt$window_file
-    log_msg(paste("[DIR] Using single window file:", basename(opt$window_file)))
-  } else if (!is.null(opt$region_dir)) {
-    # Use region directory (existing code)
-    if (!dir.exists(opt$region_dir)) {
-      stop(paste("[ERROR] Region directory does not exist:", opt$region_dir))
-    }
-
-    bed_files <- list.files(opt$region_dir, pattern = "\\.bed$", full.names = TRUE)
-    if (length(bed_files) == 0) {
-      stop(paste("[ERROR] No .bed files found in:", opt$region_dir))
-    }
-
-    region_files <- bed_files
-    log_msg(paste("[FOLDER] Using traditional strategy with", length(bed_files), "Window region files from:", opt$region_dir))
-  } else {
-    # Auto-detect region directory based on common locations
-    possible_dirs <- c(
-      "BED_files",
-      "regions",
-      "windows",
-      paste0(dirname(opt$qs_file), "/BED_files"),
-      paste0(dirname(opt$qs_file), "/regions"),
-      paste0(dirname(opt$qs_file), "/windows")
-    )
-
-    found_dir <- NULL
-    for (dir_path in possible_dirs) {
-      if (dir.exists(dir_path) && length(list.files(dir_path, pattern = "\\.bed$")) > 0) {
-        found_dir <- dir_path
-        break
-      }
-    }
-
-    if (is.null(found_dir)) {
-      stop(paste(
-        "[ERROR] Strategy 'traditional' requires --region_dir, --window_file, or BED files in standard locations.",
-        "\n   Searched:", paste(possible_dirs, collapse = ", "),
-        "\n   Please specify --region_dir /path/to/bed/files/ or --window_file /path/to/file.bed"
-      ))
-    } else {
-      opt$region_dir <- found_dir
-      region_files <- list.files(opt$region_dir, pattern = "\\.bed$", full.names = TRUE)
-      log_msg(paste("[DIR] Auto-detected BED files in:", found_dir))
-    }
-  }
-
-  # Validate that we have files to process
-  if (is.null(region_files) || length(region_files) == 0) {
-    stop("[ERROR] No BED files found to process")
-  }
-
-  log_msg(paste("[FOLDER] Found", length(region_files), "region file(s) to process"))
-  for (rf in region_files) {
-    verbose_msg(paste("Region file:", basename(rf)))
-  }
-
-  # Convert BED files to region list
-  region_data <- list()
-  for (i in seq_along(region_files)) {
-    region_file <- region_files[i]
-    reg_label <- tools::file_path_sans_ext(basename(region_file))
-
-    # Read BED file
-    bed_data <- fread(region_file, header = FALSE)
-    colnames(bed_data)[1:3] <- c("chr", "start", "end")
-
-    # Apply species-agnostic filtering if requested
-    if (!is.null(opt$filter_standard_chroms) && opt$filter_standard_chroms) {
-      # Universal filter: 1-99 + single-letter sex chromosomes
-      valid_chroms <- c(
-        as.character(1:99), # Covers all vertebrates
-        "Z", "W", "z", "w", # Birds
-        "X", "Y", "x", "y" # Mammals
-      )
-
-      bed_filtered <- bed_data[bed_data$chr %in% valid_chroms, ]
-      log_msg(paste("[PACKAGE] Chromosome filtering:", nrow(bed_data), "->", nrow(bed_filtered), "regions"))
-    } else {
-      # No filtering - use all chromosomes from BED file
-      bed_filtered <- bed_data
-      log_msg(paste("[PACKAGE] Using all chromosomes:", nrow(bed_data), "regions"))
-    }
-
-    # Exclude sex chromosomes if requested (safety feature)
-    if (!is.null(opt$exclude_sex_chroms) && opt$exclude_sex_chroms) {
-      sex_chroms <- c("X", "Y", "Z", "W", "x", "y", "z", "w")
-      bed_before <- bed_filtered
-      bed_filtered <- bed_filtered[!(bed_filtered$chr %in% sex_chroms), ]
-      log_msg(paste("[SAFETY] Sex chromosome exclusion:", nrow(bed_before), "->", nrow(bed_filtered), "regions"))
-    }
-
-    if (nrow(bed_filtered) == 0) {
-      log_msg(paste("[WARN] No valid chromosomes found in", basename(region_file), "- skipping"))
-      next
-    }
-
-    gr <- toGRanges(bed_filtered[, 1:3], format = "BED")
-    region_data[[reg_label]] <- list(
-      gr = gr,
-      label = reg_label,
-      file_path = region_file
-    )
-  }
-
-  # Traditional strategy validated - no additional setup needed
-}
+# Confirm the BED-window label used in the output folder name
+bed_label <- "bed"
 
 # Validate test_ratio
 if (opt$test_ratio <= 0 || opt$test_ratio >= 1) {
@@ -7943,9 +10048,9 @@ if (basename(base_dir) == ".") {
   base_dir <- opt$output_dir
 }
 
-# Build parameter pattern with methylation thresholds AND strategy
+# Build the output-folder suffix from the run settings
 param_pattern <- paste0(
-  "_", opt$strategy, # Strategy name
+  "_", bed_label, # bed windows
   "_q", gsub("\\.", "", sprintf("%.3f", opt$qval)),
   "_cov", opt$min_coverage,
   "_test", gsub("\\.", "", sprintf("%.2f", opt$test_ratio)),
@@ -7956,12 +10061,14 @@ param_pattern <- paste0(
     )
   } else {
     "_nomethfilt"
-  }
+  },
+  if (!identical(opt$overdispersion, "none")) paste0("_od", opt$overdispersion) else "",
+  if (isTRUE(opt$no_leakage)) "_noleakcheck" else ""
 )
 
-# Add strategy-specific info (traditional only)
-if (opt$strategy == "traditional") {
-  # For traditional, add cpg filter to output pattern
+# Add the CpG filter used for these BED windows
+if (bed_label == "bed") {
+  # Add the CpG filter to the output folder name
   param_pattern <- paste0(param_pattern, "_cpg", opt$min_cpg)
 }
 
@@ -7992,14 +10099,14 @@ if (!exists("logging_initialized") || !logging_initialized) {
   output_dirs <- create_output_structure(unique_output_dir)
 
   # Save analysis settings for reproducibility
-  settings_file <- file.path(unique_output_dir, "analysis_settings.txt")
+  settings_file <- file.path(output_dirs$report, "analysis_settings.txt")
 
   # Get original command line arguments
   args <- commandArgs(trailingOnly = TRUE)
 
   # Reconstruct the Rscript command
   script_name <- sub("--file=", "", grep("--file=", commandArgs(trailingOnly = FALSE), value = TRUE))
-  if (length(script_name) == 0) script_name <- "MethylSense.R"
+  if (length(script_name) == 0) script_name <- "MethylSense_analysis.R"
 
   rscript_command <- paste0(
     "Rscript ", basename(script_name), " \\\n"
@@ -8032,15 +10139,17 @@ if (!exists("logging_initialized") || !logging_initialized) {
     "METHYLSENSE ANALYSIS SETTINGS",
     paste(rep("=", 80), collapse = ""),
     paste("Date:", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
+    paste("MethylSense:", METHYLSENSE_VERSION),
     paste("Script Version:", SCRIPT_VERSION),
     paste("Output Directory:", unique_output_dir),
     "",
-    "STRATEGY:",
-    paste("  Strategy:", opt$strategy),
+    "WINDOWS:",
+    "  Windows: BED file",
     paste("  Region directory:", opt$region_dir),
     "",
     "DATA FILTERING:",
     paste("  Q-value threshold:", opt$qval),
+    paste("  Overdispersion:", opt$overdispersion),
     paste("  Min coverage:", opt$min_coverage),
     paste("  Min CpG per sample:", opt$min_cpg),
     paste("  Min samples per region:", opt$min_samples_per_region),
@@ -8058,6 +10167,7 @@ if (!exists("logging_initialized") || !logging_initialized) {
     if (!is.null(opt$group_names)) paste("  Group names:", opt$group_names) else "  Group names: (auto-detected)",
     if (!is.null(opt$group_colors)) paste("  Group colors:", opt$group_colors) else NULL,
     if (!is.null(opt$positive_class)) paste("  Positive class:", opt$positive_class) else NULL,
+    if (!is.null(opt$reference_class)) paste("  Reference class:", opt$reference_class) else NULL,
     if (!is.null(opt$treatment_mapping)) paste("  Treatment mapping:", opt$treatment_mapping) else NULL,
     paste("  Min group size:", opt$min_group_size),
     "",
@@ -8068,6 +10178,7 @@ if (!exists("logging_initialized") || !logging_initialized) {
     paste("  Min accuracy threshold:", opt$min_accuracy),
     paste("  Cross-validation repeats:", opt$cv_repeats),
     paste("  Nested CV:", opt$nested_cv),
+    paste("  Training-set marker check:", isTRUE(opt$no_leakage)),
     if (!is.null(opt$train_test_file)) paste("  Predefined split file:", opt$train_test_file) else NULL,
     "",
     "COMPUTATIONAL SETTINGS:",
@@ -8099,63 +10210,128 @@ if (!exists("logging_initialized") || !logging_initialized) {
   logging_initialized <- TRUE
 }
 
-# Strategy and config info (suppress verbose lines in quiet mode)
+# Run configuration
 
-if (opt$strategy == "traditional") {
-  cat("[DIR] BED files from:", opt$region_dir, "\n")
+if (bed_label == "bed") {
+  log_msg(paste("[DIR] BED files from:", opt$region_dir))
 } else {
-  stop("[ERROR] Invalid strategy. Only 'traditional' is supported. Please provide BED files via --window_file or --region_dir.")
+  stop("[ERROR] A BED file is required. Provide genomic windows with --window_file or --region_dir.")
 }
 
-cat("[CONFIG] Cores:", opt$cores, "| Reproducible:", opt$reproducible, "| Models:", opt$models, "| Markers:", opt$marker_range, "\n")
-cat("[DATA] Parameters: Q-val <=", opt$qval, "| Min coverage >=", opt$min_coverage, "| Min CpG >=", opt$min_cpg, "\n")
+log_msg(paste(
+  "[RUN]", length(strsplit(opt$models, ",")[[1]]), "models | markers", opt$marker_range,
+  "| q <", opt$qval, "| coverage >=", opt$min_coverage,
+  "|", opt$cores, "cores"
+))
+log_msg(paste("[CONFIG] Cores:", opt$cores, "| Reproducible:", opt$reproducible, "| Models:", opt$models, "| Markers:", opt$marker_range))
+log_msg(paste("[DATA] Parameters: Q-val <", opt$qval, "| Overdispersion:", opt$overdispersion, "| Min coverage >=", opt$min_coverage, "| Min CpG >=", opt$min_cpg))
 
 if (!opt$disable_meth_filter) {
-  cat("[DNA] Methylation filter: Hyper >=", opt$hyper_threshold, "% | Hypo <=", opt$hypo_threshold, "%\n")
+  log_msg(paste("[DNA] Methylation filter: Hyper >=", opt$hyper_threshold, "% | Hypo <=", opt$hypo_threshold, "%"))
 } else {
-  cat("[DNA] Methylation filter: DISABLED (q-value only)\n")
+  log_msg("[DNA] Methylation filter: DISABLED (q-value only)")
 }
 
-cat("[TARGET] Train/Test split:", paste0(round(train_ratio * 100), "%/", round(opt$test_ratio * 100), "%\n"))
+log_msg(paste("[TARGET] Train/Test split:", paste0(round(train_ratio * 100), "%/", round(opt$test_ratio * 100), "%")))
 
-# Show group names and colors if specified
 if (!is.null(opt$group_names)) {
-  cat("[GROUPS] Treatment groups:", paste(trimws(strsplit(opt$group_names, ",")[[1]]), collapse = " -> "), "\n")
+  log_msg(paste("[GROUPS] Treatment groups:", paste(trimws(strsplit(opt$group_names, ",")[[1]]), collapse = " -> ")))
 
   if (!is.null(opt$group_colors)) {
     colors <- trimws(strsplit(opt$group_colors, ",")[[1]])
     names <- trimws(strsplit(opt$group_names, ",")[[1]])
-    cat("[COLORS] Group colors:\n")
+    log_msg("[COLORS] Group colors:")
     for (i in seq_along(names)) {
-      cat(sprintf("         %s = %s\n", names[i], colors[i]))
+      log_msg(sprintf("         %s = %s", names[i], colors[i]))
     }
   }
 }
 
 if (!is.null(opt$positive_class)) {
-  cat("[TARGET] Positive class for ROC:", opt$positive_class, "\n")
+  log_msg(paste("[TARGET] Positive class for ROC:", opt$positive_class))
 }
 
-cat("[PLOT] Plotting:", ifelse(opt$create_plots, paste("Enabled (top", opt$plot_top_n, "DMRs + CV analysis)"), "Disabled"), "\n")
+log_msg(paste("[PLOT] Plotting:", ifelse(opt$create_plots, paste("Enabled (top", opt$plot_top_n, "DMRs + CV analysis)"), "Disabled")))
 if (opt$create_plots) {
-  cat("[PLOT] Format:", opt$plot_format, "| DPI:", opt$plot_dpi, "\n")
+  log_msg(paste("[PLOT] Format:", opt$plot_format, "| DPI:", opt$plot_dpi))
 }
-cat("[TARGET] Accuracy threshold:", opt$min_accuracy, "(models below this won't be saved)\n")
+log_msg(paste("[TARGET] Accuracy threshold:", opt$min_accuracy, "(models below this won't be saved)"))
+if (opt$min_accuracy > 0) {
+  log_msg("[TARGET] Those models are also left out of analysis_summary.csv. Use --min_accuracy 0 when every model should stay in the comparison.")
+}
 
 if (opt$cv_repeats > 0) {
-  cat("[CV] Cross-validation:", opt$cv_repeats, "repeats", ifelse(opt$nested_cv, "(nested CV enabled)", ""), "\n")
+  log_msg(paste("[CV] Cross-validation:", opt$cv_repeats, "repeats", ifelse(opt$nested_cv, "(nested CV enabled)", "")))
 }
 
-if (opt$debug) cat("[DEBUG] DEBUG MODE ENABLED\n")
-if (opt$verbose && !isTRUE(opt$quiet)) cat("[VERBOSE] VERBOSE MODE ENABLED\n")
+if (opt$debug) log_msg("[DEBUG] DEBUG MODE ENABLED")
+if (opt$verbose && !isTRUE(opt$quiet)) log_msg("[VERBOSE] VERBOSE MODE ENABLED")
 
 if (opt$reproducible) {
-  cat("[LOCKED] STRICT REPRODUCIBILITY: Fixed seeds, single-core, deterministic CV\n")
+  log_msg("[LOCKED] STRICT REPRODUCIBILITY: Fixed seeds, single-core, deterministic CV")
 } else {
-  cat("[FAST] PERFORMANCE MODE: Parallel processing enabled, results may vary slightly\n")
+  log_msg("[FAST] PERFORMANCE MODE: Parallel processing enabled, results may vary slightly")
 }
 
-cat("\n")
+if (!isTRUE(opt$quiet) && !isTRUE(opt$verbose)) {
+  groups <- if (!is.null(opt$group_names)) opt$group_names else "from the sample file"
+  case_name <- if (!is.null(opt$positive_class)) opt$positive_class else "not set"
+  ref_name <- if (!is.null(opt$reference_class)) opt$reference_class else "not set"
+  meth_line <- if (isTRUE(opt$omnibus) && !isTRUE(opt$disable_meth_filter)) {
+    sprintf("spread >= %s", opt$hyper_threshold)
+  } else if (isTRUE(opt$disable_meth_filter)) {
+    "methylation-difference filter off"
+  } else {
+    sprintf("meth.diff >= %s or <= %s", opt$hyper_threshold, opt$hypo_threshold)
+  }
+  leak <- if (isTRUE(opt$no_leakage)) "on" else "off"
+  nested <- if (isTRUE(opt$nested_cv)) paste(opt$nested_cv_repeats, "repeats") else "off"
+  contrast_lines <- if (isTRUE(opt$omnibus)) {
+    c(
+      console_box_line("DMR test   any group difference"),
+      console_box_line(sprintf("Classifier %s", case_name))
+    )
+  } else {
+    console_box_line(sprintf("Case       %s minus %s", case_name, ref_name))
+  }
+  console_banner_lines <<- c(
+    "",
+    ". * . * . * . * . * . * . * . * . * . * . * . * . * . * . * . * . * . * . * .",
+    sprintf("      *  *  *   MethylSense %s   *  *  *", METHYLSENSE_VERSION),
+    ". * . * . * . * . * . * . * . * . * . * . * . * . * . * . * . * . * . * . * .",
+    console_rule("="),
+    console_box_line("Settings"),
+    console_box_line(sprintf("Groups     %s", groups)),
+    contrast_lines,
+    console_box_line(sprintf("Markers    %s", opt$marker_range)),
+    console_box_line(sprintf("Models     %s", opt$models)),
+    console_box_line(sprintf("Q-value    < %s | %s", opt$qval, meth_line)),
+    console_box_line(sprintf(
+      "Coverage   >= %s bases in a window | CpGs >= %s",
+      opt$min_coverage, opt$min_cpg
+    )),
+    console_box_line(sprintf(
+      "Split      %d/%d train/test | CV %s | nested %s | leakage %s",
+      round((1 - opt$test_ratio) * 100), round(opt$test_ratio * 100),
+      opt$cv_repeats, nested, leak
+    )),
+    console_box_line(sprintf(
+      "Save at    accuracy >= %s | %s cores",
+      opt$min_accuracy, opt$cores
+    )),
+    console_rule("="),
+    ""
+  )
+  console_banner_n <<- length(console_banner_lines)
+  console_region_lines <<- console_banner_n
+  console_notices_above <<- length(console_notices)
+  cat(paste0(console_banner_lines, collapse = "\n"), "\n", sep = "")
+  console_live <<- TRUE
+}
+
+console_mute_start()
+console_run_start <<- Sys.time()
+console_status_set("loading methylation data")
 
 # ---------------------------
 # Load methylRawList - REVERTED TO USE NORMALIZED DATA CONSISTENTLY
@@ -8163,12 +10339,40 @@ cat("\n")
 log_msg(paste("[SYSTEM] Loading PROPER methylRawList from:", basename(opt$qs_file)))
 verbose_msg("Reading methylation object into memory...")
 
+.ms_qs_bytes <- tryCatch(file.info(opt$qs_file)$size, error = function(e) NA_real_)
+.ms_qs_label <- if (is.finite(.ms_qs_bytes)) {
+  if (.ms_qs_bytes >= 1e9) sprintf("%.1f GB", .ms_qs_bytes / 1e9)
+  else if (.ms_qs_bytes >= 1e6) sprintf("%.1f MB", .ms_qs_bytes / 1e6)
+  else sprintf("%.0f KB", .ms_qs_bytes / 1e3)
+} else {
+  "size unknown"
+}
+boot_msg(
+  format(Sys.time(), "%H:%M:%S"),
+  "  Loading methylation object ", basename(opt$qs_file),
+  " (", .ms_qs_label, "). Large files can take several minutes..."
+)
+
 start_load <- Sys.time()
 meth_qread <- read_methylsense_qs(opt$qs_file)
+boot_msg(
+  format(Sys.time(), "%H:%M:%S"),
+  "  Object loaded in ",
+  round(as.numeric(difftime(Sys.time(), start_load, units = "mins")), 1),
+  " min. Normalising coverage (median)..."
+)
+console_status_set("normalising coverage")
 verbose_msg("[NORMALIZING] Normalising coverage using median method...")
 meth <- normalizeCoverage(meth_qread, method = "median")
 verbose_msg("[TARGET] Methylation data normalised!")
 end_load <- Sys.time()
+boot_msg(
+  format(Sys.time(), "%H:%M:%S"),
+  "  Methylation data ready in ",
+  round(as.numeric(difftime(end_load, start_load, units = "mins")), 1),
+  " min total."
+)
+rm(.ms_qs_bytes, .ms_qs_label)
 
 # ---------------------------
 # Load sample metadata for covariate adjustment (optional)
@@ -8200,6 +10404,10 @@ species_from_filename <- gsub("_n\\d+.*", "", gsub("^\\d{8}_", "", qs_basename))
 log_msg(paste("[DATA] Species from filename:", species_from_filename))
 
 # Get actual chromosomes/scaffolds present in the methylation data
+boot_msg(
+  format(Sys.time(), "%H:%M:%S"),
+  "  Reading chromosome names from ", length(meth), " samples..."
+)
 meth_scaffolds <- unique(unlist(lapply(meth, function(x) {
   if (is(x, "methylRaw")) {
     return(unique(as.character(x$chr)))
@@ -8207,6 +10415,10 @@ meth_scaffolds <- unique(unlist(lapply(meth, function(x) {
     return(character(0))
   }
 })))
+boot_msg(
+  format(Sys.time(), "%H:%M:%S"),
+  "  Found ", length(meth_scaffolds), " chromosomes."
+)
 
 log_msg(paste("[DATA] Found", length(meth_scaffolds), "unique chromosomes/scaffolds in methylation data"))
 log_msg(paste("[DATA] Example chromosomes:", paste(head(meth_scaffolds, 10), collapse = ", ")))
@@ -8369,6 +10581,24 @@ if (opt$allow_small_groups) {
 small_groups <- names(treatment_table[treatment_table < effective_min])
 
 if (length(small_groups) > 0) {
+  reference_group <- opt$reference_class
+  if (opt$positive_class %in% small_groups) {
+    stop(paste(
+      "[ERROR] --positive_class", opt$positive_class,
+      "has fewer than", effective_min, "samples, so it would be removed.",
+      "The case group cannot be guessed from the groups that remain.",
+      "Add samples, or lower --min_group_size if that group should stay."
+    ))
+  }
+  if (!is.na(reference_group) && reference_group %in% small_groups) {
+    stop(paste(
+      "[ERROR] The reference group", reference_group,
+      "has fewer than", effective_min, "samples, so it would be removed.",
+      "The signed difference is", opt$positive_class, "minus", reference_group,
+      "and that contrast would silently change.",
+      "Add samples, or lower --min_group_size if that group should stay."
+    ))
+  }
   if (opt$allow_small_groups) {
     log_msg(paste(
       "[WARN] Removing", length(small_groups), "group(s) with <", effective_min,
@@ -8395,9 +10625,9 @@ if (length(small_groups) > 0) {
   # Update group names
   group_names_final <- levels(treatment_info)
 
-  # Recreate methylRawList
+  # Recreate methylRawList (keep 0-indexed treatment codes as methylKit expects)
   meth_new <- new("methylRawList", meth_filtered)
-  meth_new@treatment <- as.integer(treatment_info)
+  meth_new@treatment <- as.integer(treatment_info) - 1L
   meth <- meth_new
 
   # Update treatment_processed to match filtered data
@@ -8452,16 +10682,21 @@ if (length(small_groups) > 0) {
 # Recalculate treatment_table
 treatment_table <- table(treatment_info)
 
-# Validate positive class after filtering
-if (!is.null(opt$positive_class)) {
-  if (!opt$positive_class %in% levels(treatment_info)) {
-    log_warning(paste("Positive class", opt$positive_class, "was filtered out or not found."))
-    log_msg(paste("Available groups:", paste(levels(treatment_info), collapse = ", ")))
+# The case group has to be one of the groups that remain. Never substitute another.
+if (!opt$positive_class %in% levels(treatment_info)) {
+  stop(paste(
+    "[ERROR] --positive_class", opt$positive_class,
+    "is not among the groups that remain.",
+    "Available groups:", paste(levels(treatment_info), collapse = ", ")
+  ))
+}
 
-    # Auto-select first group as positive class
-    opt$positive_class <- levels(treatment_info)[1]
-    log_msg(paste("[PROCESS] Auto-selected positive class:", opt$positive_class))
-  }
+if (!opt$reference_class %in% levels(treatment_info)) {
+  stop(paste(
+    "[ERROR] --reference_class", opt$reference_class,
+    "is not among the groups that remain.",
+    "Available groups:", paste(levels(treatment_info), collapse = ", ")
+  ))
 }
 
 # Final validation
@@ -8501,98 +10736,9 @@ log_msg(paste(
   min_test_samples, "test"
 ))
 
-# Extract species name from filename or use strategy info
-if (opt$strategy == "traditional") {
-  species_string <- tolower(gsub(".*\\d{8}_(.*?)_n\\d+.*\\.qs2?$", "\\1", basename(opt$qs_file)))
-  log_msg(paste("[DATA] Species detected:", species_string))
-} else {
-  species_string <- "generated_windows"
-}
-
-
-# ---------------------------
-# Enhanced Model Selection System
-# ---------------------------
-
-
-# Define available models and parse selection
-model_specs <- list(
-  rf = "rf",
-  glmnet = "glmnet",
-  knn = "knn",
-  lda = "lda",
-  svm = "svmRadial",
-  xgboost = "xgbTree",
-  nb = "nb",
-  ranger = "ranger",
-  logreg = "glm",
-  nnet = "nnet"
-)
-
-model_categories <- list(
-  fast = c("knn", "lda", "glmnet", "nb", "logreg"),
-  medium = c("rf", "ranger", "nnet"),
-  slow = c("svm", "xgboost"),
-  linear = c("glmnet", "lda", "logreg"),
-  nonlinear = c("rf", "svm", "knn", "xgboost", "ranger", "nnet"),
-  ensemble = c("rf", "xgboost", "ranger"),
-  interpretable = c("glmnet", "lda", "nb", "logreg"),
-  high_performance = c("xgboost", "rf", "ranger"),
-  biomarker = c("xgboost", "rf", "glmnet", "ranger", "svm"),
-  baseline = c("logreg", "nb"),
-  # All models except xgboost (faster execution)
-  all_except_xgb = c("rf", "glmnet", "knn", "lda", "svm", "nb", "ranger", "logreg", "nnet")
-)
-
-# Simple model parsing function
-parse_model_selection <- function(models_string) {
-  models_string <- tolower(trimws(models_string))
-  requested_items <- strsplit(models_string, ",")[[1]]
-  requested_items <- trimws(requested_items)
-
-  selected_models <- character(0)
-
-  for (item in requested_items) {
-    if (item == "all") {
-      selected_models <- c(selected_models, names(model_specs))
-    } else if (item %in% names(model_categories)) {
-      selected_models <- c(selected_models, model_categories[[item]])
-    } else if (item %in% names(model_specs)) {
-      selected_models <- c(selected_models, item)
-    } else {
-      log_msg(paste("[WARN] Unknown model/category ignored:", item))
-    }
-  }
-
-  selected_models <- unique(selected_models)
-  log_msg(paste("[MODEL] Selected models:", paste(selected_models, collapse = ", ")))
-  return(selected_models)
-}
-
-# Parse models and setup - DEFINE model_list HERE
-model_list <- parse_model_selection(opt$models)
-
-# SECURITY FIX: Safe parsing of marker_range (no eval/parse)
-marker_seq <- tryCatch(
-  {
-    parts <- strsplit(opt$marker_range, ":")[[1]]
-    if (length(parts) != 2) stop("Invalid marker_range format")
-    start <- as.integer(parts[1])
-    end <- as.integer(parts[2])
-    if (is.na(start) || is.na(end) || start > end) stop("Invalid marker range values")
-    seq(start, end)
-  },
-  error = function(e) {
-    stop(paste0(
-      "[ERROR] Invalid --marker_range: ", e$message,
-      ". Use format: 'start:end' (e.g., '2:50')"
-    ))
-  }
-)
-
-# NOW we can safely use model_list in verbose messages
-verbose_msg(paste("Models to train:", paste(model_list, collapse = ", ")))
-verbose_msg(paste("Marker range:", min(marker_seq), "to", max(marker_seq)))
+# Species name from the qs2 filename
+species_string <- tolower(gsub(".*\\d{8}_(.*?)_n\\d+.*\\.qs2?$", "\\1", basename(opt$qs_file)))
+log_msg(paste("[DATA] Species detected:", species_string))
 
 # Initialize results summary data frame
 results_summary <- data.frame(
@@ -8615,14 +10761,8 @@ results_summary <- data.frame(
 # Also initialize the total start time for timing
 total_start_time <- Sys.time()
 
-# Set up the current model list for use in the main loop
-current_model_list <- model_list
-
-verbose_msg(paste("Models to train:", paste(model_list, collapse = ", ")))
-verbose_msg(paste("Marker range:", min(marker_seq), "to", max(marker_seq)))
-
-# Generate windows from methylation data OR find existing BED files
-if (opt$strategy == "traditional") {
+# Find the BED files for this run
+if (bed_label == "bed") {
   region_files <- NULL
 
   if (!is.null(opt$window_file)) {
@@ -8665,12 +10805,14 @@ if (opt$strategy == "traditional") {
           "BED files from other species"
         ))
       } else {
-        log_msg(paste("[WARN] No BED files matched species pattern:", DETECTED_SPECIES))
-        log_msg("[FALLBACK] Using all BED files in directory")
+        log_msg(paste(
+          "[RUN] Species name", DETECTED_SPECIES,
+          "is not in the BED file names. Using every BED file in the folder."
+        ))
         region_files <- all_bed_files
       }
     } else {
-      log_msg("[WARN] Species not detected - using all BED files")
+      log_msg("[RUN] Species name was not detected. Using every BED file in the folder.")
       region_files <- all_bed_files
     }
 
@@ -8699,7 +10841,7 @@ if (opt$strategy == "traditional") {
 
     if (is.null(found_dir)) {
       stop(paste(
-        "[ERROR] Strategy 'traditional' requires --region_dir, --window_file, or BED files in standard locations.",
+        "[ERROR] A BED file is required. Use --region_dir or --window_file, or place BED files in a standard location.",
         "\n   Searched:", paste(possible_dirs, collapse = ", ")
       ))
     } else {
@@ -8795,8 +10937,8 @@ if (opt$strategy == "traditional") {
   log_msg(paste("[SUCCESS] Loaded", length(region_data), "region sets for analysis"))
 } else {
   stop(
-    "[ERROR] Invalid strategy. Only strategy='traditional' is supported.\n",
-    "       Please provide genomic regions via --window_file or --region_dir."
+    "[ERROR] A BED file is required.\n",
+    "       Provide genomic windows with --window_file or --region_dir."
   )
 }
 
@@ -8868,7 +11010,7 @@ model_info <- list(
   xgboost = list(
     method = "xgbTree",
     name = "XGBoost",
-    description = "Gradient boosting trees - often best performer",
+    description = "Gradient boosting trees",
     speed = "slow",
     interpretability = "medium",
     categories = c("ensemble", "boosting", "nonlinear", "high_performance")
@@ -9015,12 +11157,8 @@ marker_seq <- tryCatch(
 
 # ADD THESE MISSING VARIABLES:
 current_model_list <- model_list
-
-# ---------------------------
-# ADD RESUME CHECK HERE - RIGHT BEFORE MAIN PROCESSING LOOP
-# ---------------------------
-
-region_data_original <- region_data
+verbose_msg(paste("Models to train:", paste(model_list, collapse = ", ")))
+verbose_msg(paste("Marker range:", min(marker_seq), "to", max(marker_seq)))
 
 # ---------------------------
 # ADD RESUME CHECK HERE - RIGHT BEFORE MAIN PROCESSING LOOP
@@ -9055,8 +11193,12 @@ if (opt$force_ml) {
     reg_label <- region_info$label
 
     # Check if precomputed files exist
-    precomputed_matrix_file <- file.path(opt$output_dir, paste0("precomputed_methylation_matrix_", reg_label, ".rds"))
-    dmr_summary_file <- file.path(opt$output_dir, paste0("dmr_summary_", reg_label, ".csv"))
+    precomputed_matrix_file <- find_region_file(
+      opt$output_dir, reg_label, paste0("precomputed_methylation_matrix_", reg_label, ".rds")
+    )
+    dmr_summary_file <- find_region_file(
+      opt$output_dir, reg_label, paste0("dmr_summary_", reg_label, ".csv")
+    )
 
     if (file.exists(precomputed_matrix_file) && file.exists(dmr_summary_file)) {
       log_msg(paste("[DIR] Will reuse precomputed files for:", reg_label))
@@ -9065,7 +11207,7 @@ if (opt$force_ml) {
       force_ml_regions[[region_name]]$precomputed_matrix_file <- precomputed_matrix_file
       force_ml_regions[[region_name]]$dmr_summary_file <- dmr_summary_file
     } else {
-      log_msg(paste("[WARN] No precomputed files found for:", reg_label, "- will run full analysis"))
+      log_msg(paste("[RUN] No saved methylation matrix for", reg_label, ". Running the differential test."))
       force_ml_regions[[region_name]] <- region_info
       force_ml_regions[[region_name]]$has_precomputed <- FALSE
     }
@@ -9087,7 +11229,7 @@ if (length(region_data) == 0 && !opt$force_ml) {
 
   # Still generate final summary
   if (nrow(results_summary) > 0) {
-    summary_file <- file.path(opt$output_dir, "analysis_summary.csv")
+    summary_file <- file.path(opt$output_dir, "report", "analysis_summary.csv")
     write.csv(results_summary, summary_file, row.names = FALSE)
     log_msg(paste("[DATA] Complete results summary saved to:", basename(summary_file)))
 
@@ -9119,7 +11261,13 @@ if (length(region_data) == 0 && !opt$force_ml) {
     log_msg("")
     log_msg("[CPG REPORT] Running CpG-level report from cached results...")
 
-    cpg_tsv_path <- file.path(opt$output_dir, "cpg_level_report", "cpg_level_dmr_report.tsv")
+    cpg_tsv_path <- file.path(opt$output_dir, "methylation_at_each_cpg", "cpg_level_dmr_report.tsv")
+    if (!file.exists(cpg_tsv_path)) {
+      cpg_tsv_path <- file.path(opt$output_dir, "cpg_report", "cpg_level_dmr_report.tsv")
+    }
+    if (!file.exists(cpg_tsv_path)) {
+      cpg_tsv_path <- file.path(opt$output_dir, "cpg_level_report", "cpg_level_dmr_report.tsv")
+    }
     if (file.exists(cpg_tsv_path) && !isTRUE(opt$force_cpg)) {
       log_msg(paste("[CPG REPORT] Found existing report:", cpg_tsv_path))
       log_msg("[CPG REPORT] Skipping (use --force_cpg to regenerate)")
@@ -9155,13 +11303,15 @@ if (length(region_data) == 0 && !opt$force_ml) {
               cpg_result <- generate_cpg_report(
                 meth_list = meth,
                 dmr_df = all_dmrs,
-                treatment_vector = as.numeric(meth@treatment),
+                treatment_vector = as.character(treatment_info),
                 output_dir = opt$output_dir,
                 group_names = group_names_parsed,
                 group_colors = group_colors_parsed,
                 top_n_dmrs = opt$cpg_top_dmrs,
                 plot_formats = c("png", "svg"),
-                gtf_file = opt$gtf_file
+                gtf_file = opt$gtf_file,
+                positive_class = opt$positive_class,
+                reference_class = opt$reference_class
               )
               if (!is.null(cpg_result)) {
                 log_msg("[CPG REPORT] Successfully generated CpG-level report")
@@ -9169,7 +11319,8 @@ if (length(region_data) == 0 && !opt$force_ml) {
 
               # Export BED file if requested
               if (isTRUE(opt$export_bed)) {
-                bed_file <- file.path(opt$output_dir, "dmr_regions.bed")
+                bed_file <- file.path(opt$output_dir, "methylation_at_each_cpg", "dmr_regions.bed")
+                dir.create(dirname(bed_file), recursive = TRUE, showWarnings = FALSE)
                 export_ucsc_bed(all_dmrs, bed_file)
 
                 # ===== REGENERATE PER-MODEL BED FILES FROM CACHED DATA =====
@@ -9186,7 +11337,14 @@ if (length(region_data) == 0 && !opt$force_ml) {
                       {
                         detailed_dmr_info <- read.csv(detail_file, stringsAsFactors = FALSE)
                         if (nrow(detailed_dmr_info) > 0 && "scaffold" %in% names(detailed_dmr_info)) {
-                          model_dir <- dirname(detail_file)
+                          detail_dir <- dirname(detail_file)
+                          model_dir <- detail_dir
+                          repeat {
+                            if (file.exists(file.path(model_dir, "model.rds"))) break
+                            parent <- dirname(model_dir)
+                            if (parent == model_dir) break
+                            model_dir <- parent
+                          }
                           n_markers <- nrow(detailed_dmr_info)
                           model_name <- basename(dirname(model_dir)) # Parent dir is model name
 
@@ -9204,7 +11362,7 @@ if (length(region_data) == 0 && !opt$force_ml) {
                             "N/A"
                           }
 
-                          bed_file_model <- file.path(model_dir, paste0("dmr_regions_", n_markers, "markers.bed"))
+                          bed_file_model <- file.path(detail_dir, paste0("dmr_regions_", n_markers, "markers.bed"))
                           track_name <- paste0("MethylSense_", model_name, "_", n_markers, "markers")
                           track_desc <- paste0(
                             "DMRs for ", model_name, " | Accuracy: ", accuracy,
@@ -9241,6 +11399,7 @@ if (length(region_data) == 0 && !opt$force_ml) {
                             "track name=\"", track_name, "\" description=\"", track_desc,
                             "\" visibility=2 itemRgb=\"On\" useScore=1"
                           )
+                          dir.create(dirname(bed_file_model), recursive = TRUE, showWarnings = FALSE)
                           writeLines(track_header, bed_file_model)
                           write.table(bed_data[complete.cases(bed_data), ], bed_file_model,
                             sep = "\t",
@@ -9267,7 +11426,7 @@ if (length(region_data) == 0 && !opt$force_ml) {
                 log_msg(paste("[Plot] Found DMR file for Manhattan plot:", basename(dmr_files[1])))
                 tryCatch(
                   {
-                    generate_dmr_manhattan(dmr_files[1], opt$output_dir)
+                    generate_dmr_manhattan(dmr_files[1], region_plot_dir_for_table(dmr_files[1]))
                   },
                   error = function(e) {
                     log_msg(paste("[WARN] Manhattan plot failed:", e$message))
@@ -9292,7 +11451,7 @@ if (length(region_data) == 0 && !opt$force_ml) {
     }
   }
 
-  cat(paste0("[COMPLETE] Analysis complete (resumed from cache)! | MethylSense v", SCRIPT_VERSION, "\n"))
+  console_write(paste0("[COMPLETE] Analysis complete (resumed from cache)! | MethylSense ", METHYLSENSE_VERSION, " | analysis script ", SCRIPT_VERSION, "\n"))
   quit(save = "no", status = 0)
 }
 
@@ -9307,12 +11466,18 @@ for (region_idx in seq_along(region_data)) {
   region_info <- region_data[[region_idx]]
   reg_label <- region_info$label
 
-  # ADD THESE LINES (FIXED):
-  cat("\n")
+  boot_msg(
+    format(Sys.time(), "%H:%M:%S"),
+    "  Window set ", region_idx, " of ", length(region_data), ": ", reg_label
+  )
+  console_status_set(paste("starting window set", console_window_note(reg_label)), paint = FALSE)
+  console_stage_set("windows", region_idx, length(region_data), console_window_note(reg_label), paint = FALSE)
+  console_stage_set("markers", 0, 0, "", paint = FALSE)
+  console_stage_set("models", 0, 0, "", paint = TRUE)
   log_msg("================================================================================")
   log_msg(paste("[REGION START]", reg_label, "-", region_idx, "of", length(region_data)))
   log_msg(paste("[REGION] Processing:", reg_label))
-  flush.console()
+  noleakage_state <- NULL
 
   log_msg(paste("[FOLDER] Processing region", region_idx, "of", length(region_data), ":", reg_label))
 
@@ -9383,7 +11548,7 @@ for (region_idx in seq_along(region_data)) {
         # Ensure DMR_ID column exists
         if (!"DMR_ID" %in% colnames(dmrs)) {
           dmrs$DMR_ID <- paste0("DMR_", 1:nrow(dmrs))
-          # Traditional strategy - no merging
+          # BED windows are used as supplied
           if (!"n_merged" %in% colnames(dmrs)) dmrs$n_merged <- 1
           if (!"merge_span" %in% colnames(dmrs)) dmrs$merge_span <- dmrs$end - dmrs$start + 1
         }
@@ -9467,7 +11632,7 @@ for (region_idx in seq_along(region_data)) {
         # ---------------------------
 
         # Create regionCounts cache directory in organized structure
-        regioncounts_cache_dir <- file.path(output_dirs$precomputed_data, "regioncounts_cache")
+        regioncounts_cache_dir <- file.path(region_store(opt$output_dir, reg_label), "region_counts")
         dir.create(regioncounts_cache_dir, recursive = TRUE, showWarnings = FALSE)
 
         # Clean old cache files (optional - keeps cache directory manageable)
@@ -9477,18 +11642,20 @@ for (region_idx in seq_along(region_data)) {
 
         # Use cached regionCounts - this will save/load automatically
         verbose_msg("Calculating region counts with coverage filtering (cached)...")
-        rc <- regionCounts_with_cache(
-          meth = meth,
-          gr = gr,
-          min_coverage = opt$min_coverage,
-          cache_dir = regioncounts_cache_dir
+        rc <- console_busy(
+          regionCounts_with_cache(
+            meth = meth,
+            gr = gr,
+            min_coverage = opt$min_coverage,
+            cache_dir = regioncounts_cache_dir
+          ),
+          status = paste("counting CpGs in", console_window_note(reg_label), "windows")
         )
 
         # Log the results (same as before)
         total_regions_before <- sum(sapply(rc, nrow))
         log_msg(paste("[PACKAGE] Region counts completed:", length(rc), "samples,", total_regions_before, "total regions"))
 
-        # IMPORTANT: Add this debug line to understand cache performance
         cache_files <- list.files(regioncounts_cache_dir, pattern = "regionCounts_.*\\.rds$")
         if (length(cache_files) > 0) {
           log_msg(paste("[DIR] regionCounts cache directory contains", length(cache_files), "cached files"))
@@ -9586,11 +11753,27 @@ for (region_idx in seq_along(region_data)) {
         # ===== END DIAGNOSTIC =====
 
         unite_start <- Sys.time()
+        boot_msg(
+          format(Sys.time(), "%H:%M:%S"),
+          "  Uniting ", console_window_note(reg_label), " windows across ", length(rc_filt), " samples..."
+        )
 
         # Use the determined value (either NULL or calculated)
-        united <- methylKit::unite(rc_filt, destrand = FALSE, min.per.group = unite_min_per_group)
+        console_stage_set(
+          "windows", region_idx, length(region_data),
+          paste(console_window_note(reg_label), "uniting"), paint = FALSE
+        )
+        united <- console_busy(
+          run_quietly(methylKit::unite(rc_filt, destrand = FALSE, min.per.group = unite_min_per_group)),
+          status = paste("uniting methylation for", console_window_note(reg_label))
+        )
 
         log_msg(paste("[UNITE] Complete -", nrow(united), "united regions"))
+        boot_msg(
+          format(Sys.time(), "%H:%M:%S"),
+          "  United ", nrow(united), " windows in ",
+          round(as.numeric(difftime(Sys.time(), unite_start, units = "mins")), 1), " min."
+        )
         flush.console()
 
         unite_end <- Sys.time()
@@ -9615,7 +11798,7 @@ for (region_idx in seq_along(region_data)) {
 
         # Create export filename based on region label and timestamp
         export_timestamp <- format(Sys.time(), "%Y%m%d_%H%M")
-        united_export_file <- file.path(opt$output_dir, paste0("united_meth_object_", reg_label, "_", export_timestamp, ".qs2"))
+        united_export_file <- file.path(region_store(opt$output_dir, reg_label), paste0("united_meth_object_", reg_label, "_", export_timestamp, ".qs2"))
 
         # Save the united object (this preserves the methylBase S4 object with raw counts).
         # compress_level 1 is the qs2 equivalent of the old qs preset "fast".
@@ -9658,12 +11841,12 @@ for (region_idx in seq_along(region_data)) {
             qval_threshold = opt$qval,
             min_coverage = opt$min_coverage,
             min_cpg = opt$min_cpg,
-            strategy = opt$strategy
+            window_source = bed_label
           )
         )
 
         # Save metadata as R object (more reliable than JSON for complex structures)
-        metadata_file <- file.path(opt$output_dir, paste0("united_meth_metadata_", reg_label, "_", export_timestamp, ".rds"))
+        metadata_file <- file.path(region_store(opt$output_dir, reg_label), paste0("united_meth_metadata_", reg_label, "_", export_timestamp, ".rds"))
         saveRDS(united_metadata, metadata_file)
         log_msg(paste("[SUMMARY] Metadata saved to:", basename(metadata_file)))
 
@@ -9753,15 +11936,93 @@ for (region_idx in seq_along(region_data)) {
           }
         }
 
-        # CRITICAL: Use the SAME parameters as old script
-        diff <- calculateDiffMeth(united,
-          overdispersion = "none", # OLD SCRIPT PARAMETER
-          adjust = "fdr",
-          covariates = cov_df
+        # Default test: the positive class minus the reference group.
+        # With --omnibus the q-value instead asks whether any group differs.
+        # Use the requested cores, and do it outside the output sink: a forked
+        # worker that inherits sink() can stall.
+        log_msg(paste("[DATA] DMR test overdispersion:", opt$overdispersion))
+        diff_cores <- if (isTRUE(opt$reproducible)) 1L else as.integer(opt$cores)
+        sample_labels_vec <- stats::setNames(as.character(treatment_info), methylKit::getSampleID(meth))
+        uid <- methylKit::getSampleID(united)
+        if (!all(uid %in% names(sample_labels_vec))) {
+          stop("[ERROR] United sample ids are not in the treatment labels")
+        }
+        sample_labels_vec <- sample_labels_vec[uid]
+        diff_note <- if (isTRUE(opt$omnibus)) {
+          paste("omnibus across", length(unique(sample_labels_vec)), "groups")
+        } else {
+          paste(opt$positive_class, "minus", opt$reference_class)
+        }
+        boot_msg(
+          format(Sys.time(), "%H:%M:%S"),
+          "  Differential test for ", console_window_note(reg_label),
+          ": ", nrow(united), " windows, ",
+          diff_note, ", ",
+          diff_cores, if (diff_cores == 1L) " core." else " cores.",
+          " This is the slow step."
+        )
+        console_stage_set(
+          "windows", region_idx, length(region_data),
+          console_window_note(reg_label), paint = FALSE
+        )
+        console_hb_wanted <<- TRUE
+        console_heartbeat_start()
+        console_pause_mute()
+        diff <- tryCatch(
+          if (isTRUE(opt$omnibus)) {
+            run_omnibus_diffmeth(
+              united = united,
+              cov_df = cov_df,
+              sample_labels = sample_labels_vec,
+              overdispersion = opt$overdispersion,
+              cores = diff_cores,
+              announce = TRUE
+            )
+          } else {
+            run_signed_diffmeth(
+              united = united,
+              cov_df = cov_df,
+              sample_labels = sample_labels_vec,
+              group_names = group_names_final,
+              positive_class = opt$positive_class,
+              reference_class = opt$reference_class,
+              overdispersion = opt$overdispersion,
+              cores = diff_cores,
+              announce = TRUE,
+              covariate_ids = uid
+            )
+          },
+          finally = {
+            console_resume_mute()
+            console_heartbeat_stop()
+            console_hb_wanted <<- FALSE
+          }
+        )
+        boot_msg(
+          format(Sys.time(), "%H:%M:%S"),
+          "  Differential test finished for ", console_window_note(reg_label),
+          " (", nrow(diff), " windows)."
         )
 
         diff_end <- Sys.time()
         log_msg(paste("[DATA] Differential methylation:", nrow(diff), "results in", round(as.numeric(diff_end - diff_start, units = "mins"), 1), "minutes"))
+
+        signed_cmp <- attr(diff, "meth_diff_comparison")
+        if (!is.null(signed_cmp) && nzchar(signed_cmp)) {
+          log_msg(paste("[DATA] Signed meth.diff direction:", signed_cmp))
+        }
+
+        if (isTRUE(opt$no_leakage)) {
+          noleakage_state <- list(
+            united = united,
+            sample_ids = methylKit::getSampleID(united),
+            sample_labels = sample_labels_vec,
+            cov_df = cov_df,
+            cache = new.env(parent = emptyenv()),
+            overlap = new.env(parent = emptyenv())
+          )
+          log_msg("[NOLEAK] United object kept for the training-set marker check")
+        }
 
         # DEBUG: Check original DMR sizes from calculateDiffMeth
         if (nrow(diff) > 0) {
@@ -9782,12 +12043,12 @@ for (region_idx in seq_along(region_data)) {
         }
 
         # Get DMRs
-        # CRITICAL: Sort by qvalue first (EXACT reproduction of old script)
+        # Sort by q-value first
         diff_sorted <- diff[order(diff$qvalue), ]
 
         # CRITICAL: Filter by qvalue threshold FIRST
         dmrs_qval_filtered <- diff_sorted[diff_sorted$qvalue < opt$qval, ]
-        log_msg(paste("[DATA] DMRs passing q-value filter (<=", opt$qval, "):", nrow(dmrs_qval_filtered)))
+        log_msg(paste("[DATA] DMRs passing q-value filter (<", opt$qval, "):", nrow(dmrs_qval_filtered)))
 
         # CRITICAL: Apply methylation difference filter AFTER q-value filter
         # Apply methylation difference filter AFTER q-value filter (if enabled)
@@ -9804,8 +12065,13 @@ for (region_idx in seq_along(region_data)) {
 
           # Handle case where filtering is too strict
           if (nrow(dmrs_meth_filtered) < 10) {
-            log_msg("[WARN] Meth difference filter too strict, taking first 10 DMRs by q-value to avoid problems")
-            dmrs <- dmrs_qval_filtered[1:min(10, nrow(dmrs_qval_filtered)), ]
+            n_take <- min(10L, nrow(dmrs_qval_filtered))
+            if (n_take < 1L) {
+              log_msg("[WARN] No windows passed the q-value filter. Skipping this region.")
+              next
+            }
+            log_msg("[WARN] Meth difference filter too strict, taking the top windows by q-value that did pass")
+            dmrs <- dmrs_qval_filtered[seq_len(n_take), , drop = FALSE]
           } else {
             log_msg("[OK] Methylation difference filtering successful")
             dmrs <- dmrs_meth_filtered
@@ -9815,26 +12081,17 @@ for (region_idx in seq_along(region_data)) {
           dmrs <- dmrs_qval_filtered
         }
 
-        log_msg(paste("[DATA] DMRs after meth.diff filter (>=5% hyper OR >=2% hypo):", nrow(dmrs_meth_filtered)))
-        log_msg(paste("[DATA] Hypermethylated DMRs (>=5%):", sum(dmrs_meth_filtered$meth.diff >= 5)))
-        log_msg(paste("[DATA] Hypomethylated DMRs (<=-2%):", sum(dmrs_meth_filtered$meth.diff <= -2)))
-
-        # Handle case where filtering is too strict (matching old script logic)
-        if (nrow(dmrs_meth_filtered) < 10) {
-          log_msg("[WARN] Meth difference filter too strict, taking first 10 DMRs by q-value to avoid problems")
-          dmrs <- dmrs_qval_filtered[1:min(10, nrow(dmrs_qval_filtered)), ]
-        } else {
-          log_msg("[OK] Methylation difference filtering successful")
-          dmrs <- dmrs_meth_filtered
-        }
-
-        # Traditional strategy - no merging needed
+        # BED windows are used as supplied
         dmrs$n_merged <- 1
         dmrs$merge_span <- dmrs$end - dmrs$start + 1
 
+        if (nrow(dmrs) < 1L) {
+          log_msg("[WARN] No windows left for this region. Skipping it.")
+          next
+        }
         # Add DMR IDs
         dmrs <- dmrs[order(dmrs$qvalue, -abs(dmrs$meth.diff)), ]
-        dmrs$DMR_ID <- paste0("DMR_", 1:nrow(dmrs))
+        dmrs$DMR_ID <- paste0("DMR_", seq_len(nrow(dmrs)))
 
         # Check DMR sizes
         log_msg(paste(
@@ -9862,7 +12119,7 @@ for (region_idx in seq_along(region_data)) {
         # Pre-compute methylation matrix ONLY for significant DMRs that pass q-value threshold
         log_analysis_step(
           "Pre-computing methylation matrix for significant DMRs",
-          paste("q <=", opt$qval)
+          paste("q <", opt$qval)
         )
         precompute_start <- Sys.time()
 
@@ -9946,24 +12203,19 @@ for (region_idx in seq_along(region_data)) {
           log_warning("Failed to extract methylation data", reg_label)
           next
         }
+        if (isTRUE(opt$no_leakage) && nrow(X_all_dmrs) == length(methylKit::getSampleID(united))) {
+          rownames(X_all_dmrs) <- methylKit::getSampleID(united)
+        }
 
         # Update dmrs to match what we extracted
         dmrs <- subset_dmrs
 
-        # Handle missing values
-        for (col in 1:ncol(X_all_dmrs)) {
-          col_data <- X_all_dmrs[, col]
-          if (any(is.na(col_data))) {
-            median_val <- median(col_data, na.rm = TRUE)
-            if (is.na(median_val)) median_val <- 50
-            X_all_dmrs[is.na(X_all_dmrs[, col]), col] <- median_val
-          }
-        }
-
-        # Verify no NAs remain
-        if (any(is.na(X_all_dmrs))) {
-          log_msg("Warning: NAs still present, replacing with global median")
-          X_all_dmrs[is.na(X_all_dmrs)] <- 50
+        na_cells <- sum(is.na(X_all_dmrs))
+        if (na_cells > 0) {
+          log_msg(paste(
+            "[DATA]", na_cells,
+            "missing marker values are left empty until each training split. The training median is then applied to the held-out animals."
+          ))
         }
 
         # Convert to data frame and set proper column names
@@ -9989,7 +12241,7 @@ for (region_idx in seq_along(region_data)) {
 
         # Save the pre-computed matrix to organized directory
         precomputed_matrix_file <- file.path(
-          output_dirs$precomputed_data,
+          region_store(opt$output_dir, reg_label),
           paste0("precomputed_methylation_matrix_", reg_label, ".rds")
         )
         saveRDS(X_all_dmrs, precomputed_matrix_file)
@@ -10010,12 +12262,12 @@ for (region_idx in seq_along(region_data)) {
           meth_difference = dmrs$meth.diff,
           qvalue = dmrs$qvalue,
           pvalue = dmrs$pvalue,
-          direction = ifelse(dmrs$meth.diff > 0, "Hypermethylated", "Hypomethylated"),
+          direction = methylation_direction(dmrs$meth.diff),
           stringsAsFactors = FALSE
         )
 
         dmr_summary_file <- file.path(
-          output_dirs$precomputed_data,
+          region_store(opt$output_dir, reg_label),
           paste0("dmr_summary_", reg_label, ".csv")
         )
         write.csv(dmr_summary, dmr_summary_file, row.names = FALSE)
@@ -10025,10 +12277,16 @@ for (region_idx in seq_along(region_data)) {
         log_analysis_step("Saving complete DMR dataset", "All detected DMRs")
 
         # Get all differential methylation results (before q-value filtering)
+        raw_md_attr <- attr(diff, "meth_diff_methylkit_raw")
         if (is.data.frame(diff)) {
           all_dmrs_complete <- diff
         } else {
           all_dmrs_complete <- getData(diff) # This gets ALL results from calculateDiffMeth
+        }
+        all_dmrs_complete$meth.diff_raw <- if (!is.null(raw_md_attr) && length(raw_md_attr) == nrow(all_dmrs_complete)) {
+          raw_md_attr
+        } else {
+          all_dmrs_complete$meth.diff
         }
 
         all_dmrs_complete$DMR_ID <- paste0("ALL_DMR_", 1:nrow(all_dmrs_complete))
@@ -10048,8 +12306,9 @@ for (region_idx in seq_along(region_data)) {
           )
         )
 
-        all_dmrs_complete$passes_current_threshold <- all_dmrs_complete$qvalue <= opt$qval
-        all_dmrs_complete$passes_meth_diff_threshold <- abs(all_dmrs_complete$meth.diff) >= 2
+        all_dmrs_complete$passes_current_threshold <- all_dmrs_complete$qvalue < opt$qval
+        all_dmrs_complete$passes_meth_diff_threshold <- all_dmrs_complete$meth.diff >= opt$hyper_threshold |
+          all_dmrs_complete$meth.diff <= opt$hypo_threshold
 
         # Create comprehensive summary
         all_dmrs_summary <- data.frame(
@@ -10066,22 +12325,30 @@ for (region_idx in seq_along(region_data)) {
           strand = all_dmrs_complete$strand,
           width_bp = all_dmrs_complete$end - all_dmrs_complete$start + 1,
           meth_difference = all_dmrs_complete$meth.diff,
+          meth_difference_methylkit_raw = all_dmrs_complete$meth.diff_raw,
           pvalue = all_dmrs_complete$pvalue,
           qvalue = all_dmrs_complete$qvalue,
           significance_category = all_dmrs_complete$significance_category,
           passes_current_qvalue_threshold = all_dmrs_complete$passes_current_threshold,
           passes_meth_diff_threshold = all_dmrs_complete$passes_meth_diff_threshold,
-          direction = ifelse(all_dmrs_complete$meth.diff > 0, "Hypermethylated", "Hypomethylated"),
+          direction = methylation_direction(all_dmrs_complete$meth.diff),
+          positive_class = opt$positive_class,
+          reference_class = opt$reference_class,
           abs_meth_difference = abs(all_dmrs_complete$meth.diff),
           stringsAsFactors = FALSE
         )
+        if (isTRUE(opt$omnibus)) {
+          all_dmrs_summary$dmr_test <- "omnibus"
+          all_dmrs_summary$omnibus_df <- all_dmrs_complete$omnibus_df
+          all_dmrs_summary$n_groups_tested <- all_dmrs_complete$n_groups_tested
+        }
 
         # Sort by q-value (most significant first)
         all_dmrs_summary <- all_dmrs_summary[order(all_dmrs_summary$qvalue, -all_dmrs_summary$abs_meth_difference), ]
 
         # Save complete DMR dataset to organized directory
         all_dmrs_file <- file.path(
-          output_dirs$complete_dmr_datasets,
+          region_store(opt$output_dir, reg_label),
           paste0("ALL_DMRs_complete_dataset_", reg_label, ".csv")
         )
         write.csv(all_dmrs_summary, all_dmrs_file, row.names = FALSE)
@@ -10089,7 +12356,13 @@ for (region_idx in seq_along(region_data)) {
         # Generate Genome-Wide Manhattan Plot (wrapped in tryCatch to prevent crashes)
         tryCatch(
           {
-            generate_dmr_manhattan(all_dmrs_file, output_dirs$complete_dmr_datasets, plot_formats = plot_formats)
+            manhattan_formats <- as.character(opt$plot_format)
+            if (length(manhattan_formats) == 1L && !is.na(manhattan_formats) && manhattan_formats == "all") {
+              manhattan_formats <- c("png", "jpeg", "svg")
+            } else {
+              manhattan_formats <- trimws(unlist(strsplit(manhattan_formats, ",")))
+            }
+            generate_dmr_manhattan(all_dmrs_file, region_plots(opt$output_dir, reg_label), plot_formats = manhattan_formats)
           },
           error = function(e) {
             log_msg(paste("[WARN] Manhattan plot generation failed:", e$message))
@@ -10115,7 +12388,8 @@ for (region_idx in seq_along(region_data)) {
         clustering_results <- NULL
         if (opt$perform_clustering && nrow(dmrs) >= 3) {
           clustering_results <- perform_dmr_clustering(
-            X_all_dmrs, dmrs, treatment_info, output_dirs$clustering_analysis, reg_label
+            X_all_dmrs, dmrs, treatment_info,
+            file.path(region_plots(opt$output_dir, reg_label), "clustering"), reg_label
           )
 
           if (!is.null(clustering_results)) {
@@ -10123,152 +12397,6 @@ for (region_idx in seq_along(region_data)) {
             log_analysis_step("DMR clustering complete", "Cluster assignments added")
           }
         }
-        # Add this code AFTER the DMRs are calculated and sorted, BEFORE the machine learning loop
-        # This should go right after this line: dmrs$DMR_ID <- paste0("DMR_", 1:nrow(dmrs))
-
-        # Extract methylation data
-        # verbose_msg("Extracting methylation features for all DMRs...")
-        # X_all_dmrs <- regionStats(meth, all_dmrs_gr, column = "perc.meth")
-
-        # Handle missing values
-        # for (col in 1:ncol(X_all_dmrs)) {
-        #  col_data <- X_all_dmrs[, col]
-        #  if (any(is.na(col_data))) {
-        #    median_val <- median(col_data, na.rm = TRUE)
-        #    if (is.na(median_val)) median_val <- 50
-        #    X_all_dmrs[is.na(X_all_dmrs[, col]), col] <- median_val
-        #  }
-        # }
-
-        # Convert to data frame
-        # X_all_dmrs <- as.data.frame(X_all_dmrs)
-        # colnames(X_all_dmrs) <- dmrs$DMR_ID
-
-        precompute_end <- Sys.time()
-        log_msg(paste("Pre-computed matrix:", nrow(X_all_dmrs), "samples x", ncol(X_all_dmrs), "DMRs"))
-
-        # Save the pre-computed matrix to disk for future use
-        precomputed_matrix_file <- file.path(opt$output_dir, paste0("precomputed_methylation_matrix_", reg_label, ".rds"))
-        saveRDS(X_all_dmrs, precomputed_matrix_file)
-
-        precompute_end <- Sys.time()
-        precompute_time <- round(as.numeric(precompute_end - precompute_start, units = "secs"), 1)
-
-        log_msg(paste("[OK] Pre-computed methylation matrix:", nrow(X_all_dmrs), "samples x", ncol(X_all_dmrs), "DMRs in", precompute_time, "seconds"))
-        log_msg(paste("[SAVE] Saved matrix to:", basename(precomputed_matrix_file)))
-
-        # Also save a summary file with DMR information
-        dmr_summary_file <- file.path(opt$output_dir, paste0("dmr_summary_", reg_label, ".csv"))
-
-        dmr_summary <- data.frame(
-          DMR_ID = dmrs$DMR_ID,
-          rank = 1:nrow(dmrs),
-          scaffold = dmrs$chr,
-          start = dmrs$start,
-          end = dmrs$end,
-          width_bp = dmrs$end - dmrs$start + 1,
-          meth_difference = dmrs$meth.diff,
-          qvalue = dmrs$qvalue,
-          pvalue = dmrs$pvalue,
-          direction = ifelse(dmrs$meth.diff > 0, "Hypermethylated", "Hypomethylated"),
-          stringsAsFactors = FALSE
-        )
-        write.csv(dmr_summary, dmr_summary_file, row.names = FALSE)
-        log_msg(paste("[SUMMARY] DMR summary saved to:", basename(dmr_summary_file)))
-
-        # Save ALL DMRs (not just significant ones) for record keeping
-        log_msg("[SUMMARY] Saving complete DMR dataset (all detected DMRs regardless of significance)...")
-
-        # Get all differential methylation results (before q-value filtering)
-        if (is.data.frame(diff)) {
-          all_dmrs_complete <- diff
-        } else {
-          all_dmrs_complete <- getData(diff) # This gets ALL results from calculateDiffMeth
-        }
-
-        all_dmrs_complete$DMR_ID <- paste0("ALL_DMR_", 1:nrow(all_dmrs_complete))
-        all_dmrs_complete$rank_by_qvalue <- rank(all_dmrs_complete$qvalue, ties.method = "min")
-        all_dmrs_complete$rank_by_pvalue <- rank(all_dmrs_complete$pvalue, ties.method = "min")
-        all_dmrs_complete$rank_by_abs_meth_diff <- rank(-abs(all_dmrs_complete$meth.diff), ties.method = "min")
-
-        # Add significance categories
-        all_dmrs_complete$significance_category <- ifelse(
-          all_dmrs_complete$qvalue <= 0.001, "Highly Significant (q<=0.001)",
-          ifelse(all_dmrs_complete$qvalue <= 0.01, "Significant (q<=0.01)",
-            ifelse(all_dmrs_complete$qvalue <= 0.05, "Moderately Significant (q<=0.05)",
-              ifelse(all_dmrs_complete$qvalue <= 0.1, "Marginally Significant (q<=0.1)",
-                "Not Significant (q>0.1)"
-              )
-            )
-          )
-        )
-
-        all_dmrs_complete$passes_current_threshold <- all_dmrs_complete$qvalue <= opt$qval
-        all_dmrs_complete$passes_meth_diff_threshold <- abs(all_dmrs_complete$meth.diff) >= 2
-
-        # Create comprehensive summary
-        all_dmrs_summary <- data.frame(
-          region_file = reg_label,
-          analysis_date = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
-          qvalue_threshold_used = opt$qval,
-          DMR_ID = all_dmrs_complete$DMR_ID,
-          rank_by_qvalue = all_dmrs_complete$rank_by_qvalue,
-          rank_by_pvalue = all_dmrs_complete$rank_by_pvalue,
-          rank_by_abs_meth_diff = all_dmrs_complete$rank_by_abs_meth_diff,
-          scaffold = all_dmrs_complete$chr,
-          start = all_dmrs_complete$start,
-          end = all_dmrs_complete$end,
-          width_bp = all_dmrs_complete$end - all_dmrs_complete$start + 1,
-          meth_difference = all_dmrs_complete$meth.diff,
-          pvalue = all_dmrs_complete$pvalue,
-          qvalue = all_dmrs_complete$qvalue,
-          significance_category = all_dmrs_complete$significance_category,
-          passes_current_qvalue_threshold = all_dmrs_complete$passes_current_threshold,
-          passes_meth_diff_threshold = all_dmrs_complete$passes_meth_diff_threshold,
-          direction = ifelse(all_dmrs_complete$meth.diff > 0, "Hypermethylated", "Hypomethylated"),
-          abs_meth_difference = abs(all_dmrs_complete$meth.diff),
-          stringsAsFactors = FALSE
-        )
-
-        # Sort by q-value (most significant first)
-        all_dmrs_summary <- all_dmrs_summary[order(all_dmrs_summary$qvalue, -all_dmrs_summary$abs_meth_difference), ]
-
-        # Save complete DMR dataset
-        all_dmrs_file <- file.path(opt$output_dir, paste0("ALL_DMRs_complete_dataset_", reg_label, ".csv"))
-        write.csv(all_dmrs_summary, all_dmrs_file, row.names = FALSE)
-
-        log_msg(paste("[SUMMARY] Complete DMR dataset saved to:", basename(all_dmrs_file)))
-        log_msg(paste("[DATA] Total DMRs in complete dataset:", nrow(all_dmrs_summary)))
-        log_msg(paste(
-          "[DATA] DMRs passing q-value threshold (<=", opt$qval, "):",
-          sum(all_dmrs_summary$passes_current_qvalue_threshold)
-        ))
-        log_msg(paste(
-          "[DATA] DMRs passing meth diff threshold (>=2%):",
-          sum(all_dmrs_summary$passes_meth_diff_threshold)
-        ))
-        log_msg(paste(
-          "[DATA] DMRs passing both thresholds:",
-          sum(all_dmrs_summary$passes_current_qvalue_threshold &
-            all_dmrs_summary$passes_meth_diff_threshold)
-        ))
-
-        # ===== CLUSTERING CODE (only for significant DMRs, not all) =====
-        # Perform clustering analysis if requested
-        clustering_results <- NULL
-        if (opt$perform_clustering && nrow(dmrs) >= 3) {
-          log_msg("[ANALYSIS] Performing clustering on significant DMRs only...")
-
-          clustering_results <- perform_dmr_clustering(
-            X_all_dmrs, dmrs, treatment_info, opt$output_dir, reg_label
-          )
-
-          if (!is.null(clustering_results)) {
-            dmrs <- clustering_results$dmrs_with_clusters
-            log_msg(paste("[OK] DMRs now include cluster assignments (", nrow(dmrs), "significant DMRs only)"))
-          }
-        }
-        # ===== END CLUSTERING CODE =====
       } # End of if (!goto_ml_training) block
 
       # Machine learning for each marker set - TRAIN FIRST, CHECK ACCURACY, THEN SAVE/PLOT
@@ -10282,8 +12410,7 @@ for (region_idx in seq_along(region_data)) {
         log_msg("[START] Proceeding to ML training using freshly calculated data")
       }
 
-      # ===== FIXED VERSION =====
-      # CREATE ml_data BEFORE THE MARKER LOOP
+      # Create ml_data before the marker loop
       log_msg("[SETUP] Creating ml_data object for machine learning...")
 
       # Get treatment labels that match the sample count in X_all_dmrs
@@ -10338,9 +12465,15 @@ for (region_idx in seq_along(region_data)) {
       }
 
       # Create the ml_data object (ALL DMRs, not just top N)
+      noleak_sample_ids <- rownames(X_all_dmrs)
       ml_data <- bind_cols(X_all_dmrs, label = y)
+      if (isTRUE(opt$no_leakage)) {
+        ml_data <- as.data.frame(ml_data)
+        if (!is.null(noleak_sample_ids) && length(noleak_sample_ids) == nrow(ml_data)) {
+          rownames(ml_data) <- noleak_sample_ids
+        }
+      }
 
-      # ===== ADD THIS DEBUG BLOCK =====
       log_msg("===== DEBUG: ml_data after creation =====")
       log_msg(paste("Dimensions:", nrow(ml_data), "x", ncol(ml_data)))
       log_msg(paste("Classes:", paste(table(ml_data$label), collapse = ", ")))
@@ -10359,7 +12492,6 @@ for (region_idx in seq_along(region_data)) {
         ))
       }
       log_msg("=========================================")
-      # ===== END DEBUG BLOCK =====
 
       # Verify it was created
       if (!exists("ml_data") || is.null(ml_data) || nrow(ml_data) == 0) {
@@ -10370,16 +12502,6 @@ for (region_idx in seq_along(region_data)) {
       log_msg(paste("[OK] Created ml_data:", nrow(ml_data), "samples x", ncol(ml_data), "columns"))
       log_msg(paste("[DATA] Class distribution:", paste(table(ml_data$label), collapse = ", ")))
 
-      # Handle any missing values in the full dataset
-      for (col in 1:(ncol(ml_data) - 1)) { # Skip the label column
-        col_data <- ml_data[[col]]
-        if (any(is.na(col_data))) {
-          median_val <- median(col_data, na.rm = TRUE)
-          if (is.na(median_val)) median_val <- 50
-          ml_data[is.na(ml_data[[col]]), col] <- median_val
-        }
-      }
-
       # Remove rows with NA labels
       ml_data <- ml_data[!is.na(ml_data$label), ]
       ml_data$label <- droplevels(ml_data$label)
@@ -10389,26 +12511,15 @@ for (region_idx in seq_along(region_data)) {
 
       # Machine learning for each marker set - TRAIN FIRST, CHECK ACCURACY, THEN SAVE/PLOT
       model_results_for_region <- list()
-      model_results_for_region <- list()
-      # Create marker progress bar
-      cat("\n")
-      marker_pb <- create_progress_bar(length(marker_seq_region), prefix = "[DATA] Markers Progress:")
-
-      # Check if we have enough samples per class for train/test split
-
 
       for (marker_idx in seq_along(marker_seq_region)) {
         n_markers <- marker_seq_region[marker_idx]
-
-        # Update marker progress bar
-        marker_pb <- update_progress_bar(
-          marker_pb, marker_idx,
-          paste("Processing", n_markers, "markers")
+        console_status_set(paste("preparing", n_markers, "markers for", console_window_note(reg_label)), paint = FALSE)
+        console_stage_set(
+          "markers", marker_idx, length(marker_seq_region),
+          paste(n_markers, "DMRs"), paint = FALSE
         )
-
-        # LOG MARKER START
-        log_msg(paste("[START] Processing", n_markers, "markers (", marker_idx, "of", length(marker_seq_region), ")"))
-        flush.console()
+        console_stage_set("models", 0, 0, "preparing")
 
         top_dmrs <- dmrs[1:n_markers, ]
 
@@ -10443,32 +12554,14 @@ for (region_idx in seq_along(region_data)) {
         }
         # ===== END DEBUG =====
 
-        # Handle NAs for THIS marker subset only
-        na_rows <- apply(ml_data_subset[, -ncol(ml_data_subset)], 1, function(x) any(is.na(x)))
+        # Missing marker values stay in the table. Each training split fills them
+        # from its own training animals, and that same value is written onto the held-out animals.
+        na_rows <- apply(ml_data_subset[, -ncol(ml_data_subset), drop = FALSE], 1, function(x) any(is.na(x)))
         if (any(na_rows)) {
-          log_msg(paste("[WARN] Found", sum(na_rows), "samples with NA in", n_markers, "markers"))
-
-          # Check class distribution before removal
-          na_class_table <- table(ml_data_subset$label[na_rows])
-          log_msg(paste("       NA samples by class:", paste(names(na_class_table), "=", na_class_table, collapse = ", ")))
-
-          # Remove NA rows
-          ml_data_subset <- ml_data_subset[!na_rows, ]
-
-          # Check class distribution after removal
-          remaining_classes <- table(ml_data_subset$label)
-          log_msg(paste("       Remaining samples:", paste(names(remaining_classes), "=", remaining_classes, collapse = ", ")))
-
-          # Verify we still have valid data for ML
-          if (length(remaining_classes) < 2) {
-            log_msg(paste("[ERROR] Marker set", n_markers, "- NA removal eliminated a class. Skipping."))
-            next
-          }
-
-          if (any(remaining_classes < 2)) {
-            log_msg(paste("[ERROR] Marker set", n_markers, "- Some classes have <2 samples. Skipping."))
-            next
-          }
+          log_msg(paste(
+            "[DATA]", sum(na_rows), "samples have a missing value among", n_markers,
+            "markers. The gap is filled from the training animals after the split."
+          ))
         }
 
         verbose_msg(paste(
@@ -10520,7 +12613,7 @@ for (region_idx in seq_along(region_data)) {
             paste(insufficient_classes, collapse = ", ")
           ))
 
-          # CRITICAL FIX: Filter ml_data_subset, not ml_data!
+          # Filter ml_data_subset, not ml_data!
           ml_data_subset <- ml_data_subset[!ml_data_subset$label %in% insufficient_classes, ]
           ml_data_subset$label <- droplevels(ml_data_subset$label)
 
@@ -10589,6 +12682,33 @@ for (region_idx in seq_along(region_data)) {
           test_data <- ml_data_subset[-train_indices, ]
         }
 
+        imputed_split <- impute_from_training(train_data, test_data)
+        train_data <- imputed_split$train
+        test_data <- imputed_split$test
+        train_feature_medians <- imputed_split$medians
+
+        if (!is.null(predefined_assignments)) {
+          verbose_msg("Applying predefined train/test split from Excel file...")
+          sample_names <- rownames(ml_data_subset)
+          if (is.null(sample_names)) {
+            sample_names <- paste0("sample_", 1:nrow(ml_data_subset))
+            rownames(ml_data_subset) <- sample_names
+          }
+          split_result <- apply_predefined_split(ml_data_subset, predefined_assignments, sample_names, output_dirs)
+          train_data <- split_result$train_data
+          test_data <- split_result$test_data
+          imputed_predef <- impute_from_training(train_data, test_data)
+          train_data <- imputed_predef$train
+          test_data <- imputed_predef$test
+          train_feature_medians <- imputed_predef$medians
+          log_msg("[DATA] Predefined split applied before the train and test files are written:")
+          log_msg(paste("   Matched samples:", split_result$matched_samples, "of", nrow(ml_data_subset)))
+          log_msg(paste("   Training set:", nrow(train_data), "samples"))
+          log_msg(paste("   Test set:", nrow(test_data), "samples"))
+          if (length(split_result$unmatched_samples) > 0) {
+            log_msg(paste("   Unmatched samples:", length(split_result$unmatched_samples), "(excluded)"))
+          }
+        }
 
         verbose_msg(paste("Training set:", nrow(train_data), "samples (", round(train_ratio * 100), "%)", sep = ""))
         verbose_msg(paste("Test set:", nrow(test_data), "samples (", round(opt$test_ratio * 100), "%)", sep = ""))
@@ -10634,9 +12754,9 @@ for (region_idx in seq_along(region_data)) {
         validation_passed <- TRUE
         validation_log <- character()
 
-        # Check 1: No sample overlap between train and test
-        train_ids <- train_data$INTERNAL_ROW_ID
-        test_ids <- test_data$INTERNAL_ROW_ID
+        # Check 1: No sample overlap between train and test (compare raw sample rownames)
+        train_ids <- rownames(train_data)
+        test_ids <- rownames(test_data)
         overlapping_ids <- intersect(train_ids, test_ids)
 
         if (length(overlapping_ids) > 0) {
@@ -10724,10 +12844,11 @@ for (region_idx in seq_along(region_data)) {
 
         if (train_duplicates > 0 || test_duplicates > 0) {
           warning_msg <- paste(
-            "WARNING: Found duplicates - Train:", train_duplicates,
-            "Test:", test_duplicates
+            "[NOTE] Identical marker values, not repeated animals. Train:",
+            train_duplicates, "Test:", test_duplicates,
+            ". With few markers two samples can share the same percentages."
           )
-          log_warning(warning_msg, "DUPLICATE CHECK")
+          log_msg(warning_msg)
           validation_log <- c(validation_log, warning_msg)
         } else {
           success_msg <- "[PASS] VALIDATION PASSED: No duplicate samples in train or test"
@@ -10823,52 +12944,34 @@ for (region_idx in seq_along(region_data)) {
         # =========================================================================
 
         # CRITICAL: Verify positive class is valid for ROC curves
-        if (!is.null(opt$positive_class)) {
-          if (!opt$positive_class %in% levels(ml_data$label)) {
-            log_warning(paste(
-              "Positive class '", opt$positive_class, "' not in labels. Available:",
-              paste(levels(ml_data$label), collapse = ", ")
-            ))
-            log_msg("Setting positive_class to NULL - will use alphabetical default")
-            opt$positive_class <- NULL
-          } else {
-            log_msg(paste("[TARGET] Positive class for ROC curves:", opt$positive_class))
-          }
+        if (!opt$positive_class %in% levels(ml_data$label) || !opt$reference_class %in% levels(ml_data$label)) {
+          stop(paste(
+            "[ERROR] --positive_class", opt$positive_class, "or --reference_class", opt$reference_class,
+            "is not among the groups used for the models.",
+            "Available:", paste(levels(ml_data$label), collapse = ", ")
+          ))
         }
+        log_msg(paste("[TARGET] Positive class for ROC curves:", opt$positive_class))
+        log_msg(paste("[TARGET] Reference class for ROC curves:", opt$reference_class))
 
         # Note: ML on small sample sizes (< 10) may result in instability
         if (nrow(ml_data) < 10) {
           log_msg("[WARN] Proceeding with ML on < 10 total samples. Results may be unstable.")
         }
 
-        # CRITICAL FIX: Remove any rows with NA values
-        na_rows <- apply(ml_data, 1, function(x) any(is.na(x)))
-        if (any(na_rows)) {
-          # Check which classes will be affected
-          na_class_table <- table(ml_data$label[na_rows])
-          log_msg(paste("[WARN] Found", sum(na_rows), "samples with NA values"))
-          log_msg(paste("       Affected classes:", paste(names(na_class_table), "=", na_class_table, collapse = ", ")))
-
-          # Remove NA rows
-          ml_data <- ml_data[!na_rows, ]
-
-          # Verify we still have at least 2 classes
-          remaining_class_table <- table(ml_data$label)
-          log_msg(paste("       After removal:", paste(names(remaining_class_table), "=", remaining_class_table, collapse = ", ")))
-
-          if (length(remaining_class_table) < 2) {
-            log_msg("[ERROR] NA removal eliminated entire class(es) - cannot proceed with ML")
-            log_msg("       This region needs better data quality or different filtering parameters")
-            next # Skip this region
-          }
-
-          if (any(remaining_class_table < 2)) {
-            log_msg("[ERROR] Some classes have <2 samples after NA removal - cannot train")
-            next # Skip this region
-          }
+        # Missing marker values stay. Each training split fills them from its own
+        # training animals. Dropping the row here would remove that animal from
+        # every later marker count as well.
+        feature_only <- ml_data[, setdiff(names(ml_data), "label"), drop = FALSE]
+        na_feature_rows <- apply(feature_only, 1, function(x) any(is.na(x)))
+        if (any(na_feature_rows)) {
+          log_msg(paste(
+            "[DATA]", sum(na_feature_rows),
+            "samples have a missing marker somewhere in the full matrix. They stay in the data."
+          ))
         }
 
-        # CRITICAL FIX: Ensure label is a factor with no NAs
+        # Ensure label is a factor with no NAs
         ml_data$label <- droplevels(ml_data$label)
         if (any(is.na(ml_data$label))) {
           log_msg("[WARN] Removing samples with NA labels")
@@ -10883,7 +12986,7 @@ for (region_idx in seq_along(region_data)) {
 
         # Verify we still have enough samples
         if (nrow(ml_data) < 10) {
-          log_msg("[WARN] Proceeding with ML on < 10 samples after NA removal.")
+          log_msg("[WARN] Proceeding with ML on < 10 samples.")
         }
 
         class_table <- table(ml_data$label)
@@ -10914,42 +13017,6 @@ for (region_idx in seq_along(region_data)) {
           }
         }
 
-        # Enhanced train/test split with predefined option
-        if (!is.null(predefined_assignments)) {
-          # Use predefined assignments
-          verbose_msg("Applying predefined train/test split from Excel file...")
-
-          # Get sample names from CURRENT ml_data_subset (not the full ml_data!)
-          sample_names <- rownames(ml_data_subset)
-          if (is.null(sample_names)) {
-            sample_names <- paste0("sample_", 1:nrow(ml_data_subset))
-            rownames(ml_data_subset) <- sample_names
-          }
-
-          # Apply predefined split to CURRENT subset
-          split_result <- apply_predefined_split(ml_data_subset, predefined_assignments, sample_names, output_dirs)
-
-          train_data <- split_result$train_data
-          test_data <- split_result$test_data
-
-          # Log detailed split information
-          log_msg("[DATA] Predefined split applied:")
-          log_msg(paste("   Matched samples:", split_result$matched_samples, "of", nrow(ml_data_subset)))
-          log_msg(paste("   Training set:", nrow(train_data), "samples"))
-          log_msg(paste("   Test set:", nrow(test_data), "samples"))
-
-          if (length(split_result$unmatched_samples) > 0) {
-            log_msg(paste("   Unmatched samples:", length(split_result$unmatched_samples), "(excluded)"))
-          }
-        } else {
-          # Use random split (existing code)
-
-
-          verbose_msg(paste("Training set:", nrow(train_data), "samples (", round(train_ratio * 100), "%)", sep = ""))
-          verbose_msg(paste("Test set:", nrow(test_data), "samples (", round(opt$test_ratio * 100), "%)", sep = ""))
-        }
-
-
         # ===== ADD THIS BLOCK HERE =====
         # Save train/test split for validation
         split_record_file <- file.path(
@@ -10975,11 +13042,24 @@ for (region_idx in seq_along(region_data)) {
         )
         # ===== END NEW BLOCK =====
 
+        imputed_holdout <- impute_from_training(train_data, test_data)
+        train_data <- imputed_holdout$train
+        test_data <- imputed_holdout$test
+        train_feature_medians <- imputed_holdout$medians
+        log_msg("[DATA] Missing marker values in the saved model were filled from the training animals only")
+
         # Set up cross-validation with reproducibility control
+        train_cv_folds <- cv_fold_count(train_data$label)
+        if (train_cv_folds < cv_folds) {
+          log_msg(paste(
+            "[CV] This training split uses", train_cv_folds, "folds.",
+            "The smallest class has", min(table(train_data$label)), "animals."
+          ))
+        }
         if (opt$reproducible) {
           ctrl <- trainControl(
             method = "repeatedcv",
-            number = cv_folds,
+            number = train_cv_folds,
             repeats = 3,
             verboseIter = FALSE,
             classProbs = TRUE,
@@ -10988,7 +13068,7 @@ for (region_idx in seq_along(region_data)) {
         } else {
           ctrl <- trainControl(
             method = "repeatedcv",
-            number = cv_folds,
+            number = train_cv_folds,
             repeats = 3,
             verboseIter = FALSE,
             classProbs = TRUE,
@@ -10997,42 +13077,51 @@ for (region_idx in seq_along(region_data)) {
         }
         metric <- "Accuracy"
 
-        # STEP 1: Train all models with classifier progress bar
-        cat("\n")
-        classifier_pb <- create_progress_bar(length(current_model_list),
-          prefix = paste("[MODEL] Classifiers (", n_markers, " markers):")
-        )
+        noleak_ready <- FALSE
+        if (isTRUE(opt$no_leakage) && opt$cv_repeats > 0) {
+          console_stage_set("models", 0, length(current_model_list), "leakage check", paint = FALSE)
+          noleak_ready <- isTRUE(tryCatch(
+            console_busy(
+              noleakage_prepare(ml_data_subset, n_markers, dmrs),
+              status = paste("leakage check for", n_markers, "markers")
+            ),
+            error = function(e) {
+              log_msg(paste("[NOLEAK] Check setup failed:", e$message))
+              FALSE
+            }
+          ))
+        }
 
         marker_results <- list()
         max_accuracy <- 0
 
         for (model_idx in seq_along(current_model_list)) {
           model_name <- current_model_list[model_idx]
-
-          # Update classifier progress bar with current model info
-          classifier_pb <- update_progress_bar(
-            classifier_pb, model_idx,
-            paste("Training", model_name)
+          console_stage_set(
+            "models", model_idx, length(current_model_list),
+            paste("training", model_name), paint = FALSE
           )
-
-          # FORCE FLUSH OUTPUT
-          flush.console()
+          console_status <<- paste("training", model_name, "with", n_markers, "markers")
+          console_hb_wanted <<- FALSE
+          console_paint(force = TRUE)
+          console_hb_wanted <<- TRUE
+          console_heartbeat_start()
 
           if (!(model_name %in% names(model_specs))) {
+            console_heartbeat_stop()
+            console_hb_wanted <<- FALSE
             log_msg(paste("[ERROR] Unknown model:", model_name))
             next
           }
 
           model_start <- Sys.time()
 
-          # Show intermediate progress for slow models
-          if (model_name %in% c("nnet", "svm", "glmnet", "xgboost")) {
-            cat(paste0("  [", model_name, " training in progress...]"))
-            flush.console()
-          }
-
           tryCatch(
             {
+              on.exit({
+                console_heartbeat_stop()
+                console_hb_wanted <<- FALSE
+              }, add = TRUE)
               # SUPPRESS ALL MODEL OUTPUT to prevent progress bar breaks
 
               # Model-specific configurations
@@ -11042,7 +13131,7 @@ for (region_idx in seq_along(region_data)) {
 
                 if (n_classes == 2) {
                   svm_ctrl <- trainControl(
-                    method = "cv", number = min(cv_folds, nrow(train_data)),
+                    method = "cv", number = train_cv_folds,
                     classProbs = TRUE, summaryFunction = twoClassSummary,
                     savePredictions = "final", allowParallel = !opt$reproducible,
                     verboseIter = FALSE # CRITICAL: Suppress verbose output
@@ -11050,7 +13139,7 @@ for (region_idx in seq_along(region_data)) {
                   svm_metric <- "ROC"
                 } else {
                   svm_ctrl <- trainControl(
-                    method = "cv", number = min(cv_folds, nrow(train_data)),
+                    method = "cv", number = train_cv_folds,
                     classProbs = TRUE, summaryFunction = multiClassSummary,
                     savePredictions = "final", allowParallel = !opt$reproducible,
                     verboseIter = FALSE # CRITICAL: Suppress verbose output
@@ -11060,18 +13149,11 @@ for (region_idx in seq_along(region_data)) {
 
                 svm_grid <- expand.grid(sigma = c(0.01, 0.1), C = c(0.1, 1))
 
-                model_fit <- train(
-                  label ~ .,
-                  data = train_data,
-                  method = model_specs[[model_name]],
-                  trControl = svm_ctrl, tuneGrid = svm_grid,
-                  preProcess = c("center", "scale"),
-                  metric = svm_metric, verbose = FALSE, allowParallel = !opt$reproducible
-                )
+                model_fit <- train_svm_radial(train_data, svm_ctrl, svm_grid, svm_metric)
               } else if (model_name == "xgboost") {
                 # XGBoost - suppress output
                 xgb_ctrl <- trainControl(
-                  method = "cv", number = cv_folds,
+                  method = "cv", number = train_cv_folds,
                   classProbs = TRUE, summaryFunction = multiClassSummary,
                   savePredictions = "final", allowParallel = !opt$reproducible,
                   verboseIter = FALSE # CRITICAL
@@ -11083,7 +13165,7 @@ for (region_idx in seq_along(region_data)) {
                   min_child_weight = 1, subsample = 1
                 )
 
-                model_fit <- train(
+                model_fit <- train_quietly(
                   label ~ .,
                   data = train_data,
                   method = model_specs[[model_name]],
@@ -11094,7 +13176,7 @@ for (region_idx in seq_along(region_data)) {
                 # Naive Bayes
                 set.seed(7)
                 Grid <- expand.grid(usekernel = TRUE, adjust = 1, fL = c(0.2, 0.5, 0.8))
-                model_fit <- train(
+                model_fit <- train_quietly(
                   label ~ .,
                   data = train_data,
                   method = "nb", metric = metric,
@@ -11102,7 +13184,7 @@ for (region_idx in seq_along(region_data)) {
                 )
               } else if (model_name == "logreg") {
                 # Logistic Regression
-                model_fit <- train(
+                model_fit <- train_quietly(
                   label ~ .,
                   data = train_data,
                   method = model_specs[[model_name]],
@@ -11116,13 +13198,13 @@ for (region_idx in seq_along(region_data)) {
                 # Create a special control that passes trace = FALSE through to nnet
                 ctrl_nnet <- trainControl(
                   method = "cv",
-                  number = cv_folds,
+                  number = train_cv_folds,
                   classProbs = TRUE,
                   allowParallel = !opt$reproducible,
                   verboseIter = FALSE
                 )
 
-                model_fit <- train(
+                model_fit <- train_quietly(
                   label ~ .,
                   data = train_data,
                   method = "nnet",
@@ -11151,7 +13233,7 @@ for (region_idx in seq_along(region_data)) {
                   min.node.size = c(1, 5)
                 )
 
-                model_fit <- train(
+                model_fit <- train_quietly(
                   label ~ .,
                   data = train_data,
                   method = "ranger", trControl = ctrl,
@@ -11167,14 +13249,14 @@ for (region_idx in seq_along(region_data)) {
                   seeds[[31]] <- sample.int(1000, 1)
 
                   ctrl_reproducible <- trainControl(
-                    method = "repeatedcv", number = cv_folds, repeats = 3,
+                    method = "repeatedcv", number = train_cv_folds, repeats = 3,
                     classProbs = TRUE, summaryFunction = defaultSummary,
                     savePredictions = "none", seeds = seeds,
                     allowParallel = !opt$reproducible, verboseIter = FALSE # CRITICAL
                   )
 
                   set.seed(123)
-                  model_fit <- train(
+                  model_fit <- train_quietly(
                     label ~ .,
                     data = train_data,
                     method = "glmnet", trControl = ctrl_reproducible,
@@ -11185,12 +13267,12 @@ for (region_idx in seq_along(region_data)) {
                 } else {
                   set.seed(123)
                   ctrl_fast <- trainControl(
-                    method = "repeatedcv", number = cv_folds, repeats = 3,
+                    method = "repeatedcv", number = train_cv_folds, repeats = 3,
                     classProbs = TRUE, allowParallel = TRUE,
                     verboseIter = FALSE # CRITICAL
                   )
 
-                  model_fit <- train(
+                  model_fit <- train_quietly(
                     label ~ .,
                     data = train_data,
                     method = "glmnet", trControl = ctrl_fast,
@@ -11202,7 +13284,7 @@ for (region_idx in seq_along(region_data)) {
               } else {
                 # Default training for other models
                 if (model_name %in% c("knn", "lda")) {
-                  model_fit <- train(
+                  model_fit <- train_quietly(
                     label ~ .,
                     data = train_data,
                     method = model_specs[[model_name]],
@@ -11211,7 +13293,7 @@ for (region_idx in seq_along(region_data)) {
                     metric = "Accuracy", tuneLength = 3
                   )
                 } else {
-                  model_fit <- train(
+                  model_fit <- train_quietly(
                     label ~ .,
                     data = train_data,
                     method = model_specs[[model_name]],
@@ -11254,38 +13336,35 @@ for (region_idx in seq_along(region_data)) {
 
               # LOG COMPLETION
               log_msg(paste("[COMPLETE]", model_name, "finished in", model_time, "seconds | Acc:", round(accuracy, 3)))
-
-              # REPRINT progress bar after model completes
-              classifier_pb <- update_progress_bar(
-                classifier_pb, model_idx,
-                paste(model_name, "- Acc:", round(accuracy, 3))
+              console_heartbeat_stop()
+              console_hb_wanted <<- FALSE
+              console_results_update(model_name, n_markers, accuracy, window = reg_label, saved = FALSE)
+              console_stage_set(
+                "models", model_idx, length(current_model_list),
+                paste(model_name, sprintf("%.2f", accuracy))
               )
-
-              # FORCE OUTPUT
-              flush.console()
             },
             error = function(e) {
-              log_msg(paste("[ERROR] Model training failed:", e$message))
-              classifier_pb <- update_progress_bar(
-                classifier_pb, model_idx,
-                paste(model_name, "- FAILED")
+              console_heartbeat_stop()
+              console_hb_wanted <<- FALSE
+              log_msg(paste0("[ERROR] ", model_name, " with ", n_markers, " markers failed to train: ", conditionMessage(e)))
+              console_stage_set(
+                "models", model_idx, length(current_model_list),
+                paste(model_name, "failed")
               )
             }
           )
         }
 
-        # Complete classifier progress bar
-        if (classifier_pb$current < classifier_pb$total) {
-          classifier_pb <- update_progress_bar(classifier_pb, classifier_pb$total, "Complete")
-        }
-        cat("\n")
-
-        # Show results summary for this marker set
         if (length(marker_results) > 0) {
+          run_bits <- vapply(names(marker_results), function(nm) {
+            sprintf("%s %.3f", nm, marker_results[[nm]]$accuracy)
+          }, character(1))
+          log_msg(paste0("[RUN] ", n_markers, " markers | ", paste(run_bits, collapse = ", ")))
           log_msg(paste("[DATA] Results for", n_markers, "markers:"))
           for (model_name in names(marker_results)) {
             result <- marker_results[[model_name]]
-            status_icon <- if (result$accuracy >= opt$min_accuracy) "[OK]" else "[ERROR]"
+            status_icon <- if (result$accuracy >= opt$min_accuracy) "[OK]" else "[BELOW]"
             log_msg(sprintf(
               "   %s %s: Acc=%.3f (Time=%ds)",
               status_icon, model_name, result$accuracy, result$model_time
@@ -11304,14 +13383,16 @@ for (region_idx in seq_along(region_data)) {
           for (model_name in names(marker_results)) {
             result <- marker_results[[model_name]]
 
-            # Add this debug code before plotting functions
-
-            if (result$accuracy >= opt$min_accuracy) {
+            if (isTRUE(result$accuracy >= opt$min_accuracy)) {
+              tryCatch({
+              console_status_set(paste("saving", model_name, "with", n_markers, "markers"))
+              console_results_update(model_name, n_markers, result$accuracy, window = reg_label, saved = TRUE)
               log_msg(paste("[SAVE] Saving", model_name, "model (accuracy:", round(result$accuracy, 3), ")"))
 
               # Create model directory first
               model_dir <- file.path(opt$output_dir, reg_label, model_name, paste0("markers_", n_markers))
               dir.create(model_dir, recursive = TRUE, showWarnings = FALSE)
+              marker_dirs <- prepare_marker_dirs(model_dir)
 
 
               # Safety check: ensure metrics vectors exist and have correct length
@@ -11329,75 +13410,46 @@ for (region_idx in seq_along(region_data)) {
               # Create detailed DMR information FIRST (outside tryCatch)
               # Use actual column names from current_dmrs
               # Create detailed DMR information with error checking
-              # ===== CALCULATE DIRECTION BASED ON POSITIVE CLASS (FIXED) =====
-              # Determine which groups to compare
-              group_names_ordered <- NULL
-              if (exists("treatment_processed", envir = .GlobalEnv)) {
-                tp <- get("treatment_processed", envir = .GlobalEnv)
-                if (!is.null(tp) && !is.null(tp$group_names)) {
-                  group_names_ordered <- tp$group_names
-                }
+              # Direction and meth_difference_actual copy the signed discovery
+              # difference. That is the positive class minus the reference
+              # group, the same contrast as the q-value. Other groups are
+              # not pooled into a second average.
+              group_names_ordered <- if (exists("group_names_final")) {
+                group_names_final
+              } else if (exists("treatment_processed") && !is.null(treatment_processed$group_names)) {
+                treatment_processed$group_names
               } else if (!is.null(opt$group_names)) {
-                group_names_ordered <- trimws(strsplit(opt$group_names, ",")[[1]])
+                trimws(strsplit(opt$group_names, ",")[[1]])
               } else {
-                group_names_ordered <- levels(ml_data_subset$label)
+                levels(ml_data_subset$label)
               }
-
-              # Determine positive and negative class (SAME logic as ROC curves)
-              if (!is.null(opt$positive_class) && opt$positive_class %in% group_names_ordered) {
-                pos_class <- opt$positive_class
-                neg_class <- setdiff(group_names_ordered, opt$positive_class)
+              pair <- signed_contrast_groups(group_names_ordered, opt$positive_class, opt$reference_class)
+              pos_class <- pair$positive
+              ref_class <- pair$reference
+              signed_diff <- as.numeric(result$current_dmrs$meth.diff[seq_len(n_markers)])
+              if (isTRUE(opt$omnibus)) {
+                log_msg("[DMR] Marker list uses the omnibus q-value. The difference is the spread across groups, the highest mean minus the lowest.")
+                log_msg(paste("[DMR] The classifier case remains", pos_class, "and the named control remains", ref_class))
               } else {
-                # Default: second group in order is positive
-                pos_class <- group_names_ordered[2]
-                neg_class <- group_names_ordered[1]
+                log_msg(paste("[DMR] Direction and marker difference use", pos_class, "minus", ref_class))
               }
+              dir_base <- methylation_direction(signed_diff)
+              dmr_directions <- ifelse(
+                dir_base %in% c("Hypermethylated", "Hypomethylated"),
+                paste0(dir_base, "_in_", pos_class),
+                ifelse(is.na(dir_base), "Unknown", dir_base)
+              )
+              actual_meth_diffs <- signed_diff
 
-              log_msg(paste("[DMR] Calculating direction relative to POSITIVE class:", pos_class))
-              log_msg(paste("      Reference (negative) class:", neg_class))
-
-              # Calculate ACTUAL methylation difference: positive_class - negative_class
-              # Get mean methylation for each DMR in each group
-              dmr_directions <- character(n_markers)
-              actual_meth_diffs <- numeric(n_markers)
-
-              for (i in 1:n_markers) {
-                dmr_id <- result$current_dmrs$DMR_ID[i]
-
-                # Get methylation values for this DMR
-                if (dmr_id %in% colnames(ml_data_subset)) {
-                  dmr_values <- ml_data_subset[[dmr_id]]
-                  dmr_labels <- ml_data_subset$label
-
-                  # Calculate mean for each group
-                  pos_samples <- dmr_values[dmr_labels == pos_class]
-                  neg_samples <- dmr_values[dmr_labels %in% neg_class]
-
-                  pos_mean <- mean(pos_samples, na.rm = TRUE)
-                  neg_mean <- mean(neg_samples, na.rm = TRUE)
-
-                  # CORRECT direction: positive_class - negative_class
-                  actual_diff <- pos_mean - neg_mean
-                  actual_meth_diffs[i] <- actual_diff
-
-                  # Direction from positive class perspective
-                  if (actual_diff > 0) {
-                    dmr_directions[i] <- paste0("Hypermethylated_in_", pos_class)
-                  } else {
-                    dmr_directions[i] <- paste0("Hypomethylated_in_", pos_class)
-                  }
-                } else {
-                  dmr_directions[i] <- "Unknown"
-                  actual_meth_diffs[i] <- NA
-                }
+              hyper_count <- sum(dmr_directions == paste0("Hypermethylated_in_", pos_class), na.rm = TRUE)
+              hypo_count <- sum(dmr_directions == paste0("Hypomethylated_in_", pos_class), na.rm = TRUE)
+              any_count <- sum(dmr_directions == "Any_group_difference", na.rm = TRUE)
+              if (isTRUE(opt$omnibus)) {
+                log_msg(paste("      Any-group windows:", any_count, "DMRs"))
+              } else {
+                log_msg(paste("      Hypermethylated in", pos_class, ":", hyper_count, "DMRs"))
+                log_msg(paste("      Hypomethylated in", pos_class, ":", hypo_count, "DMRs"))
               }
-
-              # Log summary
-              hyper_count <- sum(grepl("Hypermethylated", dmr_directions))
-              hypo_count <- sum(grepl("Hypomethylated", dmr_directions))
-              log_msg(paste("      Hypermethylated in", pos_class, ":", hyper_count, "DMRs"))
-              log_msg(paste("      Hypomethylated in", pos_class, ":", hypo_count, "DMRs"))
-              # ===== END DIRECTION CALCULATION =====
 
               # Create detailed DMR information FIRST (outside tryCatch)
               detailed_dmr_info <- tryCatch(
@@ -11415,19 +13467,21 @@ for (region_idx in seq_along(region_data)) {
                     end = result$current_dmrs$end[1:n_markers],
                     width_bp = result$current_dmrs$end[1:n_markers] - result$current_dmrs$start[1:n_markers] + 1,
 
-                    # Use calculated actual difference and direction
-                    meth_difference_raw = result$current_dmrs$meth.diff[1:n_markers], # Original methylKit value
-                    meth_difference_actual = actual_meth_diffs, # Corrected: pos_class - neg_class
+                    # Both columns are the signed discovery difference:
+                    # positive class minus the reference group.
+                    meth_difference_raw = signed_diff,
+                    meth_difference_actual = actual_meth_diffs,
 
                     qvalue = result$current_dmrs$qvalue[1:n_markers],
                     pvalue = result$current_dmrs$pvalue[1:n_markers],
 
-                    # Direction from positive class perspective
+                    # Direction from the test that selected the window.
                     direction = dmr_directions,
 
                     # Add comparison info for transparency
                     positive_class = rep(pos_class, n_markers),
-                    negative_class = rep(paste(neg_class, collapse = ", "), n_markers),
+                    negative_class = rep(ref_class, n_markers),
+                    dmr_test = rep(if (isTRUE(opt$omnibus)) "omnibus" else "case_versus_reference", n_markers),
                     stringsAsFactors = FALSE
                   )
                 },
@@ -11510,14 +13564,9 @@ for (region_idx in seq_along(region_data)) {
                       if (n_classes == 2) {
                         # ===== BINARY CLASSIFICATION =====
                         # Determine positive and negative class
-                        if (!is.null(opt$positive_class) && opt$positive_class %in% group_names_ordered) {
-                          pos_class <- opt$positive_class
-                          neg_class <- setdiff(group_names_ordered, opt$positive_class)
-                        } else {
-                          # Default: second group in order is positive
-                          pos_class <- group_names_ordered[2]
-                          neg_class <- group_names_ordered[1]
-                        }
+                        pair_bin <- binary_contrast_classes(levels(result$actual_labels))
+                        pos_class <- pair_bin$positive
+                        neg_class <- pair_bin$reference
 
                         log_msg(paste("[AUC] Binary - Positive class:", pos_class, "| Negative class:", neg_class))
 
@@ -11548,15 +13597,17 @@ for (region_idx in seq_along(region_data)) {
                           class_name <- group_names_ordered[i]
                           binary_labels <- ifelse(result$actual_labels == class_name, 1, 0)
 
-                          if (class_name %in% colnames(result$pred_prob)) {
+                          if (class_name %in% colnames(result$pred_prob) && length(unique(binary_labels)) == 2) {
                             roc_obj <- pROC::roc(
                               response = binary_labels,
                               predictor = result$pred_prob[, class_name],
+                              levels = c(0, 1),
+                              direction = "<",
                               quiet = TRUE
                             )
                             auc_values[i] <- as.numeric(pROC::auc(roc_obj))
                           } else {
-                            auc_values[i] <- 0
+                            auc_values[i] <- NA_real_
                           }
                         }
 
@@ -11588,13 +13639,9 @@ for (region_idx in seq_along(region_data)) {
 
                       if (n_classes == 2) {
                         # Binary classification PR-AUC
-                        if (!is.null(opt$positive_class) && opt$positive_class %in% group_names_ordered) {
-                          pos_class <- opt$positive_class
-                          neg_class <- setdiff(group_names_ordered, opt$positive_class)
-                        } else {
-                          pos_class <- group_names_ordered[2]
-                          neg_class <- group_names_ordered[1]
-                        }
+                        pair_bin <- binary_contrast_classes(levels(result$actual_labels))
+                        pos_class <- pair_bin$positive
+                        neg_class <- pair_bin$reference
 
                         if (pos_class %in% colnames(result$pred_prob)) {
                           # Binary labels: 1 = positive, 0 = negative
@@ -11664,18 +13711,31 @@ for (region_idx in seq_along(region_data)) {
                 }
               )
 
-              dmr_details_file <- file.path(model_dir, "dmr_details_with_coordinates.csv")
+              dmr_details_file <- file.path(marker_dirs$markers, "dmr_details_with_coordinates.csv")
               write.csv(detailed_dmr_info, dmr_details_file, row.names = FALSE)
 
               model_rds_file <- file.path(model_dir, "model.rds")
               saveRDS(result$model_fit, model_rds_file)
+              if (exists("train_feature_medians") && length(train_feature_medians) > 0) {
+                medians_file <- file.path(model_dir, "feature_medians.csv")
+                write.csv(
+                  data.frame(
+                    DMR_ID = names(train_feature_medians),
+                    training_median = as.numeric(train_feature_medians),
+                    stringsAsFactors = FALSE
+                  ),
+                  medians_file,
+                  row.names = FALSE
+                )
+                log_file_operation("Saved training medians", medians_file)
+              }
 
               # ===== EXPORT PER-MODEL BED FILE FOR UCSC BROWSER =====
               # Export BED file with DMRs used by this specific model for UCSC visualization
               if (isTRUE(opt$export_bed) && nrow(detailed_dmr_info) > 0) {
                 tryCatch(
                   {
-                    bed_file <- file.path(model_dir, paste0("dmr_regions_", n_markers, "markers.bed"))
+                    bed_file <- file.path(marker_dirs$markers, paste0("dmr_regions_", n_markers, "markers.bed"))
 
                     # Create informative track name and description
                     track_name <- paste0("MethylSense_", model_name, "_", n_markers, "markers")
@@ -11759,22 +13819,27 @@ for (region_idx in seq_along(region_data)) {
               # ===== PERFORM CROSS-VALIDATION - BOTH REGULAR AND NESTED =====
               cv_result_regular <- NULL
               cv_result_nested <- NULL
+              cv_result_regular_noleak <- NULL
+              cv_result_nested_noleak <- NULL
 
               if (opt$cv_repeats > 0) {
                 # STEP 1: ALWAYS run regular CV (fast validation)
                 log_msg(paste("[CV] Running REGULAR cross-validation:", opt$cv_repeats, "repeats for", model_name))
 
-                cv_result_regular <- perform_cross_validation(
-                  ml_data_subset = ml_data_subset,
-                  model_name = model_name,
-                  model_specs = model_specs,
-                  ctrl = ctrl,
-                  metric = metric,
-                  n_repeats = opt$cv_repeats,
-                  output_dir = model_dir,
-                  reg_label = reg_label,
-                  n_markers = n_markers,
-                  nested = FALSE # Regular CV
+                cv_result_regular <- console_busy(
+                  perform_cross_validation(
+                    ml_data_subset = ml_data_subset,
+                    model_name = model_name,
+                    model_specs = model_specs,
+                    ctrl = ctrl,
+                    metric = metric,
+                    n_repeats = opt$cv_repeats,
+                    output_dir = model_dir,
+                    reg_label = reg_label,
+                    n_markers = n_markers,
+                    nested = FALSE
+                  ),
+                  status = paste("regular CV for", model_name, "with", n_markers, "markers")
                 )
 
                 log_msg(paste("[CV] Regular CV complete for", model_name))
@@ -11805,28 +13870,31 @@ for (region_idx in seq_along(region_data)) {
                 }
                 # ===== END STANDARD CV VISUALISATIONS =====
 
-                # STEP 2: Optionally run nested CV (gold standard, slow)
+                # STEP 2: Optionally run nested CV (slower, retunes the model)
                 if (opt$nested_cv) {
-                  log_msg("[CV] Running NESTED cross-validation (unbiased, gold standard)...")
+                  log_msg("[CV] Running NESTED cross-validation (model retuned inside each training set)...")
                   log_msg("    Note: This will take 5-10x longer...")
 
-                  cv_result_nested <- perform_cross_validation(
-                    ml_data_subset = ml_data_subset,
-                    model_name = model_name,
-                    model_specs = model_specs,
-                    ctrl = ctrl,
-                    metric = metric,
-                    n_repeats = opt$cv_repeats,
-                    output_dir = model_dir,
-                    reg_label = reg_label,
-                    n_markers = n_markers,
-                    nested = TRUE,
-                    n_cv_repeats = opt$nested_cv_repeats
+                  cv_result_nested <- console_busy(
+                    perform_cross_validation(
+                      ml_data_subset = ml_data_subset,
+                      model_name = model_name,
+                      model_specs = model_specs,
+                      ctrl = ctrl,
+                      metric = metric,
+                      n_repeats = opt$cv_repeats,
+                      output_dir = model_dir,
+                      reg_label = reg_label,
+                      n_markers = n_markers,
+                      nested = TRUE,
+                      n_cv_repeats = opt$nested_cv_repeats
+                    ),
+                    status = paste("nested CV for", model_name, "with", n_markers, "markers")
                   )
 
                   log_msg(paste("[CV] Nested CV complete for", model_name))
                   log_msg(paste(
-                    "    Mean Accuracy (UNBIASED):", round(cv_result_nested$summary$mean_accuracy, 3),
+                    "    Mean Accuracy:", round(cv_result_nested$summary$mean_accuracy, 3),
                     "95% CI [", round(cv_result_nested$summary$accuracy_95ci_lower, 3),
                     "-", round(cv_result_nested$summary$accuracy_95ci_upper, 3), "]"
                   ))
@@ -11840,6 +13908,85 @@ for (region_idx in seq_along(region_data)) {
                   } else {
                     log_msg("    [OK] Minimal optimism detected - both CV methods agree")
                   }
+                }
+              }
+              if (isTRUE(noleak_ready)) {
+                log_msg(paste("[NOLEAK] Repeating regular CV with training-set markers for", model_name))
+                cv_result_regular_noleak <- tryCatch(
+                  perform_cross_validation(
+                    ml_data_subset = ml_data_subset,
+                    model_name = model_name,
+                    model_specs = model_specs,
+                    ctrl = ctrl,
+                    metric = metric,
+                    n_repeats = opt$cv_repeats,
+                    output_dir = model_dir,
+                    reg_label = reg_label,
+                    n_markers = n_markers,
+                    nested = FALSE,
+                    result_tag = "noleak_",
+                    feature_split = noleakage_feature_split(ml_data_subset, n_markers)
+                  ),
+                  error = function(e) {
+                    log_msg(paste("[NOLEAK] Regular CV check failed:", e$message))
+                    NULL
+                  }
+                )
+                if (!is.null(cv_result_regular_noleak) && !is.null(cv_result_regular)) {
+                  log_msg(paste(
+                    "[NOLEAK] Regular CV accuracy",
+                    round(cv_result_regular$summary$mean_accuracy, 3),
+                    "with all-animal markers and",
+                    round(cv_result_regular_noleak$summary$mean_accuracy, 3),
+                    "with training-set markers"
+                  ))
+                }
+                if (isTRUE(opt$nested_cv)) {
+                  log_msg(paste("[NOLEAK] Repeating nested CV with training-set markers for", model_name))
+                  cv_result_nested_noleak <- tryCatch(
+                    perform_cross_validation(
+                      ml_data_subset = ml_data_subset,
+                      model_name = model_name,
+                      model_specs = model_specs,
+                      ctrl = ctrl,
+                      metric = metric,
+                      n_repeats = opt$cv_repeats,
+                      output_dir = model_dir,
+                      reg_label = reg_label,
+                      n_markers = n_markers,
+                      nested = TRUE,
+                      n_cv_repeats = opt$nested_cv_repeats,
+                      result_tag = "noleak_",
+                      feature_split = noleakage_feature_split(ml_data_subset, n_markers)
+                    ),
+                    error = function(e) {
+                      log_msg(paste("[NOLEAK] Nested CV check failed:", e$message))
+                      NULL
+                    }
+                  )
+                  if (!is.null(cv_result_nested_noleak) && !is.null(cv_result_nested)) {
+                    log_msg(paste(
+                      "[NOLEAK] Nested CV accuracy",
+                      round(cv_result_nested$summary$mean_accuracy, 3),
+                      "with all-animal markers and",
+                      round(cv_result_nested_noleak$summary$mean_accuracy, 3),
+                      "with training-set markers"
+                    ))
+                  }
+                }
+                if (isTRUE(opt$create_plots)) {
+                  tryCatch(
+                    plot_noleak_comparison(
+                      cv_regular = cv_result_regular,
+                      cv_regular_noleak = cv_result_regular_noleak,
+                      cv_nested = if (exists("cv_result_nested")) cv_result_nested else NULL,
+                      cv_nested_noleak = if (exists("cv_result_nested_noleak")) cv_result_nested_noleak else NULL,
+                      model_name = model_name,
+                      output_dir = model_dir,
+                      n_markers = n_markers
+                    ),
+                    error = function(e) log_msg(paste("[NOLEAK] Comparison plot failed:", e$message))
+                  )
                 }
               }
               # ===== END CV BLOCK =====
@@ -11891,17 +14038,25 @@ for (region_idx in seq_along(region_data)) {
                 cv_mean_specificity = if (!is.null(cv_result_regular)) cv_result_regular$summary$mean_specificity else NA,
                 cv_mean_pos_class_sensitivity = if (!is.null(cv_result_regular)) cv_result_regular$summary$mean_pos_class_sensitivity else NA,
                 cv_mean_pos_class_specificity = if (!is.null(cv_result_regular)) cv_result_regular$summary$mean_pos_class_specificity else NA,
+                cv_pos_class_sensitivity_95ci_lower = if (!is.null(cv_result_regular)) cv_result_regular$summary$pos_class_sensitivity_95ci_lower else NA,
+                cv_pos_class_sensitivity_95ci_upper = if (!is.null(cv_result_regular)) cv_result_regular$summary$pos_class_sensitivity_95ci_upper else NA,
+                cv_pos_class_specificity_95ci_lower = if (!is.null(cv_result_regular)) cv_result_regular$summary$pos_class_specificity_95ci_lower else NA,
+                cv_pos_class_specificity_95ci_upper = if (!is.null(cv_result_regular)) cv_result_regular$summary$pos_class_specificity_95ci_upper else NA,
                 cv_mean_auc = if (!is.null(cv_result_regular)) cv_result_regular$summary$mean_auc else NA,
                 cv_95ci_lower = if (!is.null(cv_result_regular)) cv_result_regular$summary$accuracy_95ci_lower else NA,
                 cv_95ci_upper = if (!is.null(cv_result_regular)) cv_result_regular$summary$accuracy_95ci_upper else NA,
                 cv_sd_accuracy = if (!is.null(cv_result_regular)) cv_result_regular$summary$sd_accuracy else NA,
 
-                # NESTED CV METRICS (for publication, unbiased gold standard)
+                # NESTED CV METRICS (model retuned inside each training set)
                 nested_cv_mean_accuracy = if (!is.null(cv_result_nested)) cv_result_nested$summary$mean_accuracy else NA,
                 nested_cv_mean_sensitivity = if (!is.null(cv_result_nested)) cv_result_nested$summary$mean_sensitivity else NA,
                 nested_cv_mean_specificity = if (!is.null(cv_result_nested)) cv_result_nested$summary$mean_specificity else NA,
                 nested_cv_mean_pos_class_sensitivity = if (!is.null(cv_result_nested)) cv_result_nested$summary$mean_pos_class_sensitivity else NA,
                 nested_cv_mean_pos_class_specificity = if (!is.null(cv_result_nested)) cv_result_nested$summary$mean_pos_class_specificity else NA,
+                nested_cv_pos_class_sensitivity_95ci_lower = if (!is.null(cv_result_nested)) cv_result_nested$summary$pos_class_sensitivity_95ci_lower else NA,
+                nested_cv_pos_class_sensitivity_95ci_upper = if (!is.null(cv_result_nested)) cv_result_nested$summary$pos_class_sensitivity_95ci_upper else NA,
+                nested_cv_pos_class_specificity_95ci_lower = if (!is.null(cv_result_nested)) cv_result_nested$summary$pos_class_specificity_95ci_lower else NA,
+                nested_cv_pos_class_specificity_95ci_upper = if (!is.null(cv_result_nested)) cv_result_nested$summary$pos_class_specificity_95ci_upper else NA,
                 nested_cv_mean_auc = if (!is.null(cv_result_nested)) cv_result_nested$summary$mean_auc else NA,
                 nested_cv_95ci_lower = if (!is.null(cv_result_nested)) cv_result_nested$summary$accuracy_95ci_lower else NA,
                 nested_cv_95ci_upper = if (!is.null(cv_result_nested)) cv_result_nested$summary$accuracy_95ci_upper else NA,
@@ -11916,7 +14071,26 @@ for (region_idx in seq_along(region_data)) {
                 stringsAsFactors = FALSE
               )
 
-              results_summary <- rbind(results_summary, results_row)
+              if (isTRUE(opt$no_leakage)) {
+                results_row$noleak_cv_mean_accuracy <- noleak_summary_value(cv_result_regular_noleak, "mean_accuracy")
+                results_row$noleak_cv_mean_sensitivity <- noleak_summary_value(cv_result_regular_noleak, "mean_sensitivity")
+                results_row$noleak_cv_mean_specificity <- noleak_summary_value(cv_result_regular_noleak, "mean_specificity")
+                results_row$noleak_cv_mean_auc <- noleak_summary_value(cv_result_regular_noleak, "mean_auc")
+                results_row$noleak_cv_95ci_lower <- noleak_summary_value(cv_result_regular_noleak, "accuracy_95ci_lower")
+                results_row$noleak_cv_95ci_upper <- noleak_summary_value(cv_result_regular_noleak, "accuracy_95ci_upper")
+                results_row$noleak_cv_gap <- noleak_summary_value(cv_result_regular, "mean_accuracy") - results_row$noleak_cv_mean_accuracy
+                results_row$noleak_cv_marker_overlap <- noleak_overlap(n_markers, "regular")
+                results_row$noleak_nested_cv_mean_accuracy <- noleak_summary_value(cv_result_nested_noleak, "mean_accuracy")
+                results_row$noleak_nested_cv_mean_sensitivity <- noleak_summary_value(cv_result_nested_noleak, "mean_sensitivity")
+                results_row$noleak_nested_cv_mean_specificity <- noleak_summary_value(cv_result_nested_noleak, "mean_specificity")
+                results_row$noleak_nested_cv_mean_auc <- noleak_summary_value(cv_result_nested_noleak, "mean_auc")
+                results_row$noleak_nested_cv_95ci_lower <- noleak_summary_value(cv_result_nested_noleak, "accuracy_95ci_lower")
+                results_row$noleak_nested_cv_95ci_upper <- noleak_summary_value(cv_result_nested_noleak, "accuracy_95ci_upper")
+                results_row$noleak_nested_cv_gap <- noleak_summary_value(cv_result_nested, "mean_accuracy") - results_row$noleak_nested_cv_mean_accuracy
+                results_row$noleak_nested_marker_overlap <- noleak_overlap(n_markers, "nested")
+              }
+
+              results_summary <- bind_result_row(results_summary, results_row)
 
               # Save predictions and metrics to CSV files
               tryCatch(
@@ -11929,7 +14103,7 @@ for (region_idx in seq_along(region_data)) {
                     result$pred_prob,
                     stringsAsFactors = FALSE
                   )
-                  predictions_file <- file.path(model_dir, "predictions.csv")
+                  predictions_file <- file.path(marker_dirs$test, "predictions.csv")
                   write.csv(predictions_df, predictions_file, row.names = FALSE)
                   log_file_operation("Saved predictions", predictions_file)
 
@@ -11964,7 +14138,7 @@ for (region_idx in seq_along(region_data)) {
                     }
                   }
 
-                  metrics_file <- file.path(model_dir, "metrics.csv")
+                  metrics_file <- file.path(marker_dirs$test, "metrics.csv")
                   write.csv(metrics_df, metrics_file, row.names = FALSE)
                   log_file_operation("Saved metrics", metrics_file)
                 },
@@ -11975,9 +14149,7 @@ for (region_idx in seq_along(region_data)) {
 
               # NOW CREATE PLOTS (only for saved models)
 
-              # Add this debug code before the plotting section:
-
-              # ===== PLOTTING SECTION - CLEAN VERSION =====
+              # Plotting section
               # DEBUG: Verify group order is preserved
               cat("\n=== PLOTTING DIAGNOSTIC ===\n")
               cat("treatment_processed exists:", exists("treatment_processed"), "\n")
@@ -12090,7 +14262,7 @@ for (region_idx in seq_along(region_data)) {
                     bar_plot_file <- plot_dmr_barplot(
                       dmrs = result$current_dmrs,
                       treatment_groups = plotting_context$treatment_groups,
-                      output_dir = model_dir,
+                      output_dir = marker_dirs$marker_plots,
                       region_label = paste(reg_label, model_name),
                       n_markers = n_markers
                     )
@@ -12114,11 +14286,12 @@ for (region_idx in seq_along(region_data)) {
                       methylation_matrix = current_methylation_matrix,
                       treatment_groups = plotting_context$treatment_groups,
                       dmrs = result$current_dmrs,
-                      output_dir = model_dir,
+                      output_dir = marker_dirs$marker_plots,
                       region_label = paste(reg_label, model_name),
                       n_markers = n_markers,
                       group_names = plotting_context$group_names, # EXPLICIT
-                      group_colors = plotting_context$group_colors # EXPLICIT
+                      group_colors = plotting_context$group_colors, # EXPLICIT
+                      data_dir = marker_dirs$markers
                     )
 
                     if (!is.null(group_summary_files) && "plot" %in% names(group_summary_files)) {
@@ -12159,9 +14332,10 @@ for (region_idx in seq_along(region_data)) {
                       methylation_matrix = current_methylation_matrix,
                       treatment_groups = current_treatment,
                       dmrs = dmrs_for_heatmap,
-                      output_dir = model_dir,
+                      output_dir = marker_dirs$marker_plots,
                       region_label = paste(reg_label, model_name),
-                      n_markers = n_markers
+                      n_markers = n_markers,
+                      data_dir = marker_dirs$markers
                     )
 
                     if (!is.null(heatmap_files)) {
@@ -12188,7 +14362,7 @@ for (region_idx in seq_along(region_data)) {
                       pred_prob = result$pred_prob,
                       actual_labels = result$actual_labels,
                       model_name = model_name,
-                      output_dir = model_dir,
+                      output_dir = marker_dirs$test_plots,
                       region_label = paste(reg_label, model_name),
                       n_markers = n_markers,
                       positive_class = opt$positive_class
@@ -12216,7 +14390,7 @@ for (region_idx in seq_along(region_data)) {
                       pred_prob = result$pred_prob,
                       actual_labels = result$actual_labels,
                       model_name = model_name,
-                      output_dir = model_dir,
+                      output_dir = marker_dirs$test_plots,
                       region_label = paste(reg_label, model_name),
                       n_markers = n_markers,
                       positive_class = opt$positive_class
@@ -12244,7 +14418,7 @@ for (region_idx in seq_along(region_data)) {
                       result$pred_prob,
                       result$actual_labels,
                       model_name,
-                      model_dir,
+                      marker_dirs$test_plots,
                       paste(reg_label, model_name),
                       n_markers
                     )
@@ -12259,11 +14433,12 @@ for (region_idx in seq_along(region_data)) {
                   tryCatch(
                     {
                       log_msg("[PLOT] Creating Random Forest visualisations...")
+                      dir.create(marker_dirs$forest_plots, recursive = TRUE, showWarnings = FALSE)
                       rf_viz_files <- plot_random_forest_viz(
                         result$model_fit,
                         train_data,
                         result$current_dmrs,
-                        model_dir,
+                        marker_dirs$forest_plots,
                         paste(reg_label, model_name),
                         n_markers
                       )
@@ -12331,7 +14506,7 @@ for (region_idx in seq_along(region_data)) {
                     log_msg(paste("[PLOT] Confusion matrix order:", paste(group_names_ordered, collapse = " -> ")))
                     log_msg(paste("[PLOT] Confusion matrix colors:", paste(names(point_colors), "=", point_colors, collapse = ", ")))
 
-                    # CRITICAL FIX: Convert to character FIRST, then ordered factor
+                    # Convert to character FIRST, then ordered factor
                     pred_results <- data.frame(
                       actual = as.character(result$actual_labels),
                       predicted = as.character(result$pred_class),
@@ -12383,13 +14558,39 @@ for (region_idx in seq_along(region_data)) {
                         plot.title = element_text(size = 14, face = "bold"),
                         axis.text.x = element_text(angle = 45, hjust = 1, size = 11),
                         axis.text.y = element_text(size = 11),
-                        legend.position = "right",
+                        legend.position = "bottom",
+                        legend.justification = "center",
                         legend.title = element_text(size = 12, face = "bold")
                       )
 
-                    conf_plot_file <- file.path(model_dir, "confusion_matrix_plot.png")
-                    save_plot_universal(conf_matrix_plot, conf_plot_file, width = 10, height = 8)
+                    conf_plot_file <- file.path(marker_dirs$test_plots, "confusion_matrix_plot.png")
+                    save_plot_universal(conf_matrix_plot, conf_plot_file, width = 8, height = 8)
                     log_msg(paste("[PLOT] Confusion matrix saved:", basename(conf_plot_file)))
+
+                    cv_pred_dir <- file.path(model_dir, "repeated_splits", "tables")
+                    read_cv_pred <- function(prefix) {
+                      f <- file.path(cv_pred_dir, paste0(prefix, "_predictions_", model_name, "_", n_markers, "markers.csv"))
+                      if (file.exists(f)) read.csv(f, stringsAsFactors = FALSE) else NULL
+                    }
+                    conf_panels <- list(
+                      "Independent test set" = pred_results,
+                      "Monte Carlo CV" = read_cv_pred("cv"),
+                      "Nested CV" = read_cv_pred("nested_cv")
+                    )
+                    conf_marker_size <- methylsense_size_label(reg_label)
+                    if (conf_marker_size == "unknown size") conf_marker_size <- reg_label
+                    p_conf_panels <- methylsense_confusion_panels(
+                      conf_panels, group_names_ordered,
+                      title = sprintf(
+                        "Confusion matrices: %s, %d markers of %s", model_name, n_markers, conf_marker_size
+                      )
+                    )
+                    if (!is.null(p_conf_panels)) {
+                      n_conf_panels <- length(unique(p_conf_panels$data$panel))
+                      conf_panels_file <- file.path(marker_dirs$test_plots, "confusion_matrix_panels.png")
+                      save_plot_universal(p_conf_panels, conf_panels_file, width = 1.5 + 4 * n_conf_panels, height = 6.3)
+                      log_msg(paste("[PLOT] Confusion matrix panels saved:", basename(conf_panels_file)))
+                    }
                   },
                   error = function(e) {
                     log_error(paste("Confusion matrix failed:", e$message), "Plotting")
@@ -12427,7 +14628,7 @@ for (region_idx in seq_along(region_data)) {
                       theme_methylsense() +
                       theme(legend.position = "none")
 
-                    metrics_plot_file <- file.path(model_dir, "performance_metrics")
+                    metrics_plot_file <- file.path(marker_dirs$test_plots, "performance_metrics")
                     save_plot_universal(metrics_plot, metrics_plot_file, width = 8, height = 6)
                     verbose_msg(paste("Metrics plot saved:", basename(metrics_plot_file)))
                   },
@@ -12439,6 +14640,12 @@ for (region_idx in seq_along(region_data)) {
                 log_msg(paste("[PLOT] Completed all plots for", model_name, "with", n_markers, "markers"))
               } # END if (opt$create_plots)
               # ===== END PLOTTING SECTION =====
+              }, error = function(e) {
+                log_msg(paste(
+                  "[ERROR] Could not save", model_name, "with", n_markers, "markers:",
+                  e$message, "| call:", paste(deparse(e$call), collapse = " ")
+                ))
+              })
             } else {
               verbose_msg(paste(
                 "[SKIP] Skipping", model_name, "model (accuracy:", round(result$accuracy, 3),
@@ -12448,26 +14655,21 @@ for (region_idx in seq_along(region_data)) {
           }
         } else {
           log_msg(paste(
-            "[ERROR] No models achieved accuracy >=", opt$min_accuracy,
+            "[RUN] No models achieved accuracy >=", opt$min_accuracy,
             "(best:", round(max_accuracy, 3), ") - skipping plots and file saving for", n_markers, "markers"
           ))
         }
-
-        cat("\n") # Add space between marker sets
       }
-
-      # Complete marker progress bar
-      if (marker_pb$current < marker_pb$total) {
-        marker_pb <- update_progress_bar(marker_pb, marker_pb$total, "All markers complete")
-      }
-      cat("\n")
 
       region_end <- Sys.time()
       region_time <- round(as.numeric(region_end - region_start_time, units = "mins"), 1)
       log_msg(paste("[OK] Region", reg_label, "completed in", region_time, "minutes"))
     },
     error = function(e) {
-      log_msg(paste("[ERROR] Error processing", reg_label, ":", e$message))
+      log_msg(paste(
+        "[ERROR] Error processing", reg_label, ":", e$message,
+        "| call:", paste(deparse(e$call), collapse = " ")
+      ))
       log_msg(paste("Error details:", toString(e)))
       log_msg(paste("Call stack:", paste(deparse(e$call), collapse = " ")))
       traceback()
@@ -12479,25 +14681,25 @@ for (region_idx in seq_along(region_data)) {
 total_end_time <- Sys.time()
 total_time <- round(as.numeric(total_end_time - total_start_time, units = "mins"), 1)
 
-log_msg("[SUCCESS] DMR + ML ANALYSIS v2.3.2-DUAL-PROGRESS COMPLETE!")
+log_msg(paste("[SUCCESS] DMR + ML ANALYSIS", SCRIPT_VERSION, "COMPLETE!"))
 log_msg(paste("[DATA] Total processing time:", total_time, "minutes"))
 
 if (nrow(results_summary) > 0) {
   log_msg(paste("[DATA] Total models trained:", nrow(results_summary)))
 
-  summary_file <- file.path(opt$output_dir, "analysis_summary.csv")
+  summary_file <- file.path(opt$output_dir, "report", "analysis_summary.csv")
+  dir.create(dirname(summary_file), recursive = TRUE, showWarnings = FALSE)
   write.csv(results_summary, summary_file, row.names = FALSE)
   log_msg(paste("[DATA] Results summary saved to:", basename(summary_file)))
 
   best_results <- results_summary[order(-results_summary$accuracy), ]
-  log_msg("[DATA] Best results:")
+  log_msg("[RUN] Best hold-out results:")
 
   for (i in 1:min(5, nrow(best_results))) {
     result <- best_results[i, ]
     log_msg(sprintf(
-      "   %s: %s | %d markers | Acc=%.3f | AUC=%.3f | Split=%d/%d",
-      result$region, result$model, result$markers, result$accuracy, result$auc,
-      result$train_samples, result$test_samples
+      "[RUN] %s | %s | %d markers | acc %.3f | AUC %.3f",
+      result$region, result$model, result$markers, result$accuracy, result$auc
     ))
   }
 } else {
@@ -12510,9 +14712,7 @@ if (nrow(results_summary) > 0) {
 
   if (has_nested) {
     cat("\n")
-    log_msg("================================================================================")
-    log_msg("Cross-validation comparison summary")
-    log_msg("================================================================================")
+    log_msg("[RUN] Cross-validation numbers are in run_log.txt and ANALYSIS_REPORT.md")
 
     cv_comparison <- results_summary[
       !is.na(results_summary$nested_cv_mean_accuracy),
@@ -12536,7 +14736,7 @@ if (nrow(results_summary) > 0) {
           cv_comparison$cv_mean_accuracy[i]
         ))
         log_msg(sprintf(
-          "  Nested CV:   %.3f (unbiased/publication)",
+          "  Nested CV:   %.3f (model retuned per training set)",
           cv_comparison$nested_cv_mean_accuracy[i]
         ))
         log_msg(sprintf(
@@ -12574,7 +14774,13 @@ if (isTRUE(opt$cpg_report)) {
   log_msg("================================================================================")
 
   # Check if already completed (caching) - respect --force_cpg
-  cpg_tsv_path <- file.path(opt$output_dir, "cpg_level_report", "cpg_level_dmr_report.tsv")
+  cpg_tsv_path <- file.path(opt$output_dir, "methylation_at_each_cpg", "cpg_level_dmr_report.tsv")
+  if (!file.exists(cpg_tsv_path)) {
+    cpg_tsv_path <- file.path(opt$output_dir, "cpg_report", "cpg_level_dmr_report.tsv")
+  }
+  if (!file.exists(cpg_tsv_path)) {
+    cpg_tsv_path <- file.path(opt$output_dir, "cpg_level_report", "cpg_level_dmr_report.tsv")
+  }
   if (file.exists(cpg_tsv_path) && !isTRUE(opt$force_cpg)) {
     log_msg(paste("[CPG REPORT] Found existing report:", cpg_tsv_path))
     log_msg("[CPG REPORT] Skipping generation (use --force_cpg to regenerate)")
@@ -12622,13 +14828,15 @@ if (isTRUE(opt$cpg_report)) {
             cpg_result <- generate_cpg_report(
               meth_list = meth,
               dmr_df = all_dmrs,
-              treatment_vector = as.numeric(meth@treatment),
+              treatment_vector = as.character(treatment_info),
               output_dir = opt$output_dir,
               group_names = group_names_parsed,
               group_colors = group_colors_parsed,
               top_n_dmrs = opt$cpg_top_dmrs,
               plot_formats = c("png"),
-              gtf_file = opt$gtf_file
+              gtf_file = opt$gtf_file,
+              positive_class = opt$positive_class,
+              reference_class = opt$reference_class
             )
 
             if (!is.null(cpg_result)) {
@@ -12637,7 +14845,8 @@ if (isTRUE(opt$cpg_report)) {
 
             # Export BED file if requested
             if (isTRUE(opt$export_bed)) {
-              bed_file <- file.path(opt$output_dir, "dmr_regions.bed")
+              bed_file <- file.path(opt$output_dir, "methylation_at_each_cpg", "dmr_regions.bed")
+              dir.create(dirname(bed_file), recursive = TRUE, showWarnings = FALSE)
               export_ucsc_bed(all_dmrs, bed_file)
             }
 
@@ -12646,7 +14855,7 @@ if (isTRUE(opt$cpg_report)) {
             dmr_files <- list.files(opt$output_dir, pattern = "ALL_DMRs_complete_dataset_.*\\.csv", full.names = TRUE, recursive = TRUE)
             if (length(dmr_files) > 0) {
               log_msg(paste("[Plot] Found DMR file for Manhattan plot:", basename(dmr_files[1])))
-              generate_dmr_manhattan(dmr_files[1], opt$output_dir)
+              generate_dmr_manhattan(dmr_files[1], region_plot_dir_for_table(dmr_files[1]))
             } else {
               log_msg("[WARN] No ALL_DMRs.csv found for Manhattan plot")
             }
@@ -12671,7 +14880,8 @@ if (isTRUE(opt$cpg_report)) {
 # GENERATE FINAL ANALYSIS REPORT
 # ================================================================================
 if (nrow(results_summary) > 0) {
-  summary_file <- file.path(opt$output_dir, "analysis_summary.csv")
+  summary_file <- file.path(opt$output_dir, "report", "analysis_summary.csv")
+  if (!file.exists(summary_file)) summary_file <- file.path(opt$output_dir, "analysis_summary.csv")
   if (file.exists(summary_file)) {
     tryCatch(
       {
@@ -12685,6 +14895,13 @@ if (nrow(results_summary) > 0) {
 }
 
 log_msg(paste("[DIR] All outputs saved to:", unique_output_dir))
+if (methylsense_refresh_plots(
+  unique_output_dir,
+  sheet = opt$sample_sheet,
+  gtf = opt$gtf_file
+)) {
+  log_msg("[PLOT] Publication figures redrawn with MethylSense_plots.py")
+}
 
 # ================================================================================
 # OUTPUT DIRECTORY VALIDATION
@@ -12696,9 +14913,9 @@ log_msg("=======================================================================
 
 # Check for key output files
 key_files <- c(
-  "analysis_summary.csv",
-  "ANALYSIS_REPORT.md",
-  "ANALYSIS_REPORT.html"
+  "report/analysis_summary.csv",
+  "report/ANALYSIS_REPORT.md",
+  "report/ANALYSIS_REPORT.html"
 )
 
 log_msg("[VALIDATION] Checking for key output files...")
@@ -12713,13 +14930,9 @@ for (file_name in key_files) {
 }
 
 # Check subdirectories
-subdirs <- c(
-  "precomputed_data",
-  "complete_dmr_datasets",
-  "ml_training_logs",
-  "train_test_splits",
-  "cpg_level_report"
-)
+subdirs <- c("report", "log", "train_and_test_animals")
+if (isTRUE(opt$no_leakage)) subdirs <- c(subdirs, "marker_selection_check")
+if (isTRUE(opt$cpg_report)) subdirs <- c(subdirs, "methylation_at_each_cpg")
 
 log_msg("")
 log_msg("[VALIDATION] Checking subdirectories...")
@@ -12743,4 +14956,5 @@ if (!opt$reproducible && exists("cl")) {
   log_msg("[CLEANUP] Parallel cluster stopped")
 }
 
-cat(paste0("[COMPLETE] Analysis complete! | MethylSense v", SCRIPT_VERSION, "\n"))
+console_status_set("analysis complete")
+console_write(paste0("[COMPLETE] Analysis complete! | MethylSense ", METHYLSENSE_VERSION, " | analysis script ", SCRIPT_VERSION, "\n"))
