@@ -6,8 +6,8 @@
 # Purpose: Apply trained MethylSense models to predict disease status in new samples
 #
 # Author: Markus Hodal Drag
-# Version: 6.0.6
-# Release Date: 2026-12-03
+# Version: 6.0.8
+# Release Date: 2026-12-07
 # GitHub: https://github.com/markusdrag/MethylSense
 #
 # Citation:
@@ -19,8 +19,8 @@
 #   https://doi.org/10.1128/jcm.01054-25
 # ================================================================================
 
-SCRIPT_VERSION <- "6.0.6"
-SCRIPT_DATE <- "2026-12-03"
+SCRIPT_VERSION <- "6.0.8"
+SCRIPT_DATE <- "2026-12-07"
 
 suppressPackageStartupMessages({
   library(optparse)
@@ -324,7 +324,7 @@ model_name <- trained_model$method
 model_accuracy <- dmr_coords$accuracy[1]
 model_auc <- dmr_coords$auc[1]
 
-log_msg(paste("Model Performance (Training):"))
+log_msg(paste("Model performance stored with the markers (held-out test from the analysis run):"))
 log_msg(paste("  Accuracy:", round(model_accuracy, 3)))
 log_msg(paste("  AUC:     ", round(model_auc, 3)))
 
@@ -360,6 +360,7 @@ log_msg(paste(
 
 verbose_msg("Normalising coverage using median method...")
 new_samples <- normalizeCoverage(new_samples, method = "median")
+log_msg("[DATA] The new batch is scaled by its own median coverage.")
 log_msg("[OK] Coverage normalised")
 
 # Normalize chromosome names in all samples
@@ -662,6 +663,7 @@ if (missing_count > 0 && missing_count < length(methylation_matrix)) {
     log_msg("[WARN] This model has no feature_medians.csv. A marker with no reads is filled with 50%.")
   }
 
+  filled_counts <- integer(nrow(methylation_matrix))
   for (col in seq_len(ncol(methylation_matrix))) {
     if (!any(is.na(methylation_matrix[, col]))) {
       next
@@ -675,7 +677,17 @@ if (missing_count > 0 && missing_count < length(methylation_matrix)) {
       median_val <- 50
       log_msg(paste("[WARN] No training median for", col_name, ". Missing values filled with 50%."))
     }
-    methylation_matrix[is.na(methylation_matrix[, col]), col] <- median_val
+    missing_rows <- which(is.na(methylation_matrix[, col]))
+    filled_counts[missing_rows] <- filled_counts[missing_rows] + 1L
+    methylation_matrix[missing_rows, col] <- median_val
+  }
+  sample_names <- rownames(methylation_matrix)
+  if (is.null(sample_names)) {
+    sample_names <- paste0("sample_", seq_along(filled_counts))
+  }
+  log_msg("[DATA] Markers filled in each new sample:")
+  for (i in seq_along(filled_counts)) {
+    log_msg(paste("   ", sample_names[i], ":", filled_counts[i]))
   }
 
   log_msg("[OK] Missing value imputation complete")
@@ -820,8 +832,8 @@ writeLines(c(
   "MODEL INFORMATION:",
   paste("  Model type:", model_name),
   paste("  Number of markers:", n_markers),
-  paste("  Training accuracy:", round(model_accuracy, 3)),
-  paste("  Training AUC:", round(model_auc, 3)),
+  paste("  Held-out test accuracy:", round(model_accuracy, 3)),
+  paste("  Held-out test AUC:", round(model_auc, 3)),
   paste("  Classes:", paste(class_levels, collapse = " vs ")),
   "",
   "DATA EXTRACTION:",

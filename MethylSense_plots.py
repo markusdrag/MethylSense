@@ -227,8 +227,23 @@ def roc_points(labels, scores):
         return np.array([0.0, 1.0]), np.array([0.0, 1.0]), np.nan
     order = np.argsort(-scores, kind="mergesort")
     y = labels[order]
-    tpr = np.concatenate([[0.0], np.cumsum(y) / n_pos, [1.0]])
-    fpr = np.concatenate([[0.0], np.cumsum(1.0 - y) / n_neg, [1.0]])
+    ordered_scores = scores[order]
+    fpr_steps = [0.0]
+    tpr_steps = [0.0]
+    tp = 0.0
+    fp = 0.0
+    i = 0
+    while i < len(y):
+        j = i + 1
+        while j < len(y) and ordered_scores[j] == ordered_scores[i]:
+            j += 1
+        tp += y[i:j].sum()
+        fp += (1.0 - y[i:j]).sum()
+        tpr_steps.append(tp / n_pos)
+        fpr_steps.append(fp / n_neg)
+        i = j
+    tpr = np.asarray(tpr_steps, dtype=float)
+    fpr = np.asarray(fpr_steps, dtype=float)
     return fpr, tpr, float(np.trapz(tpr, fpr))
 
 
@@ -414,9 +429,20 @@ def plot_cpg_locus(cpg_tsv, out, dmr_number, gtf, sheet, bed_dir, dpi, fnt):
 
     x = np.arange(n) + 0.5
     if ax_heat is not None:
-        meta, _positions, mat = loaded
+        meta, positions, mat = loaded
+        positions = np.asarray(pd.to_numeric(np.asarray(positions).ravel(), errors="coerce"), dtype=float)
+        aligned = np.full((mat.shape[0], n), np.nan)
+        for j, genomic in enumerate(pos):
+            genomic = pd.to_numeric(genomic, errors="coerce")
+            if not np.isfinite(genomic):
+                continue
+            hit = np.where(np.isclose(positions, float(genomic), rtol=0, atol=0.51, equal_nan=False))[0]
+            if hit.size:
+                aligned[:, j] = mat[:, hit[0]]
+        mat = aligned
         cmap = mpl.colors.LinearSegmentedColormap.from_list("meth", ["#F4F6F8", "#C8DCEB", "#6BA3C7", "#326B96", "#1A365D"])
-        image = ax_heat.imshow(mat, aspect="auto", cmap=cmap, vmin=0, vmax=100, extent=[0, n, len(meta), 0], interpolation="nearest", zorder=2)
+        cmap.set_bad("#F4F6F8")
+        image = ax_heat.imshow(np.ma.masked_invalid(mat), aspect="auto", cmap=cmap, vmin=0, vmax=100, extent=[0, n, len(meta), 0], interpolation="nearest", zorder=2)
         for boundary in range(1, n):
             ax_heat.axvline(boundary, color="white", lw=0.7, zorder=3)
         cursor = 0
@@ -598,17 +624,40 @@ def plot_probabilities(predictions, out, dpi, fnt):
     return save_fig(fig, out, dpi)
 
 
+def _nan_pair_distance(values):
+    """Pairwise distance that skips missing methylation in each pair."""
+    n = values.shape[0]
+    if n < 2:
+        return np.zeros(0)
+    dist = np.empty(n * (n - 1) // 2, dtype=float)
+    k = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            ok = np.isfinite(values[i]) & np.isfinite(values[j])
+            if not np.any(ok):
+                dist[k] = np.nan
+            else:
+                diff = values[i, ok] - values[j, ok]
+                dist[k] = np.sqrt(np.sum(diff * diff) / ok.sum())
+            k += 1
+    finite = dist[np.isfinite(dist)]
+    fill = float(np.median(finite)) if finite.size else 1.0
+    return np.where(np.isfinite(dist), dist, fill)
+
+
 def plot_heatmap(matrix, details, out, dpi, fnt):
     dmr_cols = [c for c in matrix.columns if str(c).startswith("DMR_")]
     groups = ordered_groups(matrix["Group"].astype(str))
     matrix = matrix.copy()
     matrix["Group"] = pd.Categorical(matrix["Group"].astype(str), categories=groups, ordered=True)
-    values = matrix[dmr_cols].to_numpy(dtype=float)
+    values_full = matrix[dmr_cols].to_numpy(dtype=float)
+    keep = np.isfinite(values_full).any(axis=0)
+    cluster_values = values_full[:, keep] if keep.any() else values_full
     try:
-        order = leaves_list(linkage(np.nan_to_num(values), method="average"))
+        order = leaves_list(linkage(_nan_pair_distance(cluster_values), method="average"))
     except Exception:
         order = np.arange(len(matrix))
-    values = values[order]
+    values = values_full[order]
     groups_ord = matrix["Group"].to_numpy()[order]
     ids = matrix["Sample_ID"].astype(str).to_numpy()[order] if "Sample_ID" in matrix.columns else np.array([str(i) for i in order])
     fig_h = max(5.0, 0.26 * len(matrix) + 1.6)
@@ -616,7 +665,8 @@ def plot_heatmap(matrix, details, out, dpi, fnt):
     fig.subplots_adjust(left=0.26, right=0.85, top=0.90, bottom=0.11)
     title(fig, fnt, "Marker methylation", y=0.975)
     cmap = mpl.colors.LinearSegmentedColormap.from_list("meth", ["#F4F6F8", "#D5E4D8", "#7FB089", "#2A7B4C", "#143D28"])
-    image = ax.imshow(values, aspect="auto", cmap=cmap, vmin=0, vmax=100, interpolation="nearest")
+    cmap.set_bad("#FFFFFF")
+    image = ax.imshow(np.ma.masked_invalid(values), aspect="auto", cmap=cmap, vmin=0, vmax=100, interpolation="nearest")
     ax.set_xticks(range(len(dmr_cols)))
     ax.set_xticklabels(dmr_cols, fontproperties=fnt["tick"])
     ax.set_yticks(range(len(ids)))
@@ -893,14 +943,18 @@ def plot_cpg_manhattan(cpg, out, dpi, fnt):
     return plot_manhattan(df, out, dpi, fnt, "CpG methylation differences", position_col="start", value_col="pvalue")
 
 
-def plot_volcano(dmrs, out, dpi, fnt):
+def plot_volcano(dmrs, out, dpi, fnt, q_cut=0.05, hyper_cut=5.0, hypo_cut=-5.0, effect_filter=True):
     df = dmrs.copy()
     effect = df["meth_difference"].to_numpy(dtype=float)
     if "direction" in df.columns and np.nanmin(effect) >= 0:
         hypo = df["direction"].astype(str).str.contains("hypo", case=False)
         effect = np.where(hypo, -np.abs(effect), np.abs(effect))
     y = -np.log10(np.clip(df["qvalue"].to_numpy(dtype=float), 1e-300, 1))
-    sig = (df["qvalue"] < 0.05) & (np.abs(effect) >= 5)
+    if effect_filter:
+        sig = (df["qvalue"] < q_cut) & ((effect >= hyper_cut) | (effect <= hypo_cut))
+    else:
+        sig = df["qvalue"] < q_cut
+    sig = np.asarray(sig, dtype=bool)
     fig, ax = plt.subplots(figsize=(6.5, 4.8), dpi=dpi, facecolor=C_BG)
     fig.subplots_adjust(left=0.12, right=0.97, top=0.88, bottom=0.13)
     title(fig, fnt, "Methylation difference and significance", y=0.97)
@@ -909,9 +963,10 @@ def plot_volcano(dmrs, out, dpi, fnt):
     hypo = sig & (effect < 0)
     ax.scatter(effect[hyper], y[hyper], s=18, color=C_HYPER, linewidths=0, zorder=3)
     ax.scatter(effect[hypo], y[hypo], s=18, color=C_HYPO, linewidths=0, zorder=3)
-    ax.axhline(-np.log10(0.05), color=C_INK, lw=0.7, ls=(0, (3, 2)))
-    ax.axvline(5, color=C_INK, lw=0.7, ls=(0, (3, 2)))
-    ax.axvline(-5, color=C_INK, lw=0.7, ls=(0, (3, 2)))
+    ax.axhline(-np.log10(q_cut), color=C_INK, lw=0.7, ls=(0, (3, 2)))
+    if effect_filter:
+        ax.axvline(hyper_cut, color=C_INK, lw=0.7, ls=(0, (3, 2)))
+        ax.axvline(hypo_cut, color=C_INK, lw=0.7, ls=(0, (3, 2)))
     if "rank_by_qvalue" in df.columns:
         keep = np.where(sig.to_numpy() if hasattr(sig, "to_numpy") else sig)[0]
         order = keep[np.argsort(y[keep])[::-1][:4]]
@@ -1287,7 +1342,8 @@ def build_gallery(args):
     made.append(plot_lmm(read_table(reviewer / "preanalytic_qc" / "lmm_analysis_summary.csv"), out / "lmm_associations_summary.png", args.dpi, fnt))
     made.append(plot_manhattan(dmrs, out / "manhattan_plot.png", args.dpi, fnt, "Differentially methylated regions"))
     made.append(plot_cpg_manhattan(read_table(cpg), out / "cpg_manhattan_plot.png", args.dpi, fnt))
-    made.append(plot_volcano(dmrs, out / "volcano_plot.png", args.dpi, fnt))
+    q_cut, hyper, hypo, effect_on = run_cutoffs(run)
+    made.append(plot_volcano(dmrs, out / "volcano_plot.png", args.dpi, fnt, q_cut, hyper, hypo, effect_on))
     made.append(plot_tree(matrix, out / "rf_decision_tree_example.png", args.dpi, fnt))
     made.append(plot_cpg_locus(cpg, out / "dmr_cpg_profile.png", 2, args.gtf, args.sheet, args.bed_dir, args.dpi, fnt))
     for path in made:
@@ -1336,6 +1392,25 @@ def _plots_dir(model, names, old_names):
     return _named_dir(model, "plots", names, old_names)
 
 
+def run_cutoffs(run):
+    q_cut, hyper, hypo, enabled = 0.05, 5.0, -5.0, True
+    run = Path(run)
+    for candidate in (run / "report" / "analysis_settings.txt", run / "analysis_settings.txt"):
+        if not candidate.exists():
+            continue
+        for line in candidate.read_text(errors="replace").splitlines():
+            if "Q-value threshold:" in line:
+                q_cut = float(line.rsplit(":", 1)[-1].strip())
+            elif "Hypermethylation threshold:" in line:
+                hyper = float(line.rsplit(":", 1)[-1].replace("%", "").strip())
+            elif "Hypomethylation threshold:" in line:
+                hypo = float(line.rsplit(":", 1)[-1].replace("%", "").strip())
+            elif "Methylation difference filter:" in line and "DISABLED" in line:
+                enabled = False
+        break
+    return q_cut, hyper, hypo, enabled
+
+
 def refresh_outputs(args):
     """Redraw the PNG files a finished run already knows about."""
     fnt = fonts()
@@ -1343,11 +1418,6 @@ def refresh_outputs(args):
     dpi = args.dpi
     if args.only != "reviewer":
         dmr_files = sorted(set(run.rglob("ALL_DMRs_complete_dataset_*.csv")))
-        dmr_file = dmr_files[0] if dmr_files else None
-        if dmr_file is not None and args.overview:
-            figures = Path(args.overview) / "figures"
-            figures.mkdir(parents=True, exist_ok=True)
-            plot_volcano(read_table(dmr_file), figures / "2_volcano_plot_faceted.png", dpi, fnt)
         if args.only == "all":
             for one_dmr in dmr_files:
                 dmrs = read_table(one_dmr)

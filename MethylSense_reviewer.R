@@ -3,13 +3,13 @@
 # ============================================================================
 # Comprehensive Model Validation and Technical Quality Assessment
 # ============================================================================
-# VERSION: 6.0.10
-# DATE: 2026-12-03
+# VERSION: 6.0.13
+# DATE: 2026-12-07
 # GitHub: https://github.com/markusdrag/MethylSense
 # ============================================================================
 
-SCRIPT_VERSION <- "6.0.10"
-SCRIPT_DATE <- "2026-12-03"
+SCRIPT_VERSION <- "6.0.13"
+SCRIPT_DATE <- "2026-12-07"
 
 # ================================================================================
 # METHYLSENSE GLOBAL THEME CONFIGURATION
@@ -1113,7 +1113,11 @@ calculate_binary_metrics <- function(conf_matrix, positive_class, neg_label = "_
   accuracy <- safe_ratio(tp + tn, sum(conf_matrix))
 
   f1_denom <- ppv + sensitivity
-  f1 <- ifelse(!is.finite(f1_denom) | f1_denom == 0, NA_real_, 2 * (ppv * sensitivity) / f1_denom)
+  f1 <- if (!is.finite(f1_denom) || f1_denom == 0) {
+    if ((tp + fp + fn) == 0) NA_real_ else 0
+  } else {
+    2 * (ppv * sensitivity) / f1_denom
+  }
 
   mcc_num <- (tp * tn) - (fp * fn)
   mcc_den <- sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
@@ -1340,23 +1344,16 @@ analyse_time_series <- function(methylation_values, timepoints, biological_group
   }
   if (!is.null(subject_ids)) subject_ids <- subject_ids[valid_idx]
 
-  # Auto-detect if timepoint is continuous or categorical
+  # Auto-detect if timepoint is continuous or categorical.
+  # Strip words first so a label such as "Day 7" becomes 7.
   is_continuous <- FALSE
   if (!force_categorical) {
-    # Try to convert to numeric
-    time_numeric <- suppressWarnings(as.numeric(as.character(timepoints)))
-
-    # If conversion successful and has reasonable range, treat as continuous
-    if (sum(!is.na(time_numeric)) > length(timepoints) * 0.8) {
-      # Extract numbers from strings like "Day 7", "T0", "Week 3"
-      time_cleaned <- gsub("[^0-9.-]", "", as.character(timepoints))
-      time_numeric <- suppressWarnings(as.numeric(time_cleaned))
-
-      if (sum(!is.na(time_numeric)) > length(timepoints) * 0.8 &&
-        length(unique(time_numeric)) >= 3) {
-        is_continuous <- TRUE
-        timepoints <- time_numeric
-      }
+    time_cleaned <- gsub("[^0-9.-]", "", as.character(timepoints))
+    time_numeric <- suppressWarnings(as.numeric(time_cleaned))
+    if (sum(!is.na(time_numeric)) > length(timepoints) * 0.8 &&
+      length(unique(time_numeric[!is.na(time_numeric)])) >= 3) {
+      is_continuous <- TRUE
+      timepoints <- time_numeric
     }
   }
 
@@ -1392,26 +1389,33 @@ analyse_time_series <- function(methylation_values, timepoints, biological_group
         if (is_repeated && !is.null(subject_ids)) {
           # Linear Mixed Model for repeated measures
           if (requireNamespace("lme4", quietly = TRUE)) {
+            fit_lmer <- function(form) {
+              if (requireNamespace("lmerTest", quietly = TRUE)) {
+                lmerTest::lmer(form, data = df)
+              } else {
+                lme4::lmer(form, data = df)
+              }
+            }
             if (!is.null(biological_groups)) {
-              # Include interaction with biological group
-              model <- lme4::lmer(methylation ~ time * group + (1 | subject), data = df)
+              model <- fit_lmer(methylation ~ time * group + (1 | subject))
+              reduced <- fit_lmer(methylation ~ group + (1 | subject))
             } else {
-              model <- lme4::lmer(methylation ~ time + (1 | subject), data = df)
+              model <- fit_lmer(methylation ~ time + (1 | subject))
+              reduced <- fit_lmer(methylation ~ 1 + (1 | subject))
             }
 
-            # Extract fixed effects
             fixed_effects <- summary(model)$coefficients
             time_slope <- fixed_effects["time", "Estimate"]
-            time_pvalue <- fixed_effects["time", "Pr(>|t|)"]
+            lrt <- anova(reduced, model)
+            time_pvalue <- lrt[["Pr(>Chisq)"]][nrow(lrt)]
 
-            # Calculate R-squared (marginal - fixed effects only)
             if (requireNamespace("MuMIn", quietly = TRUE)) {
               r2 <- MuMIn::r.squaredGLMM(model)[1, "R2m"]
             } else {
               r2 <- NA
             }
 
-            result$model_type <- "Linear Mixed Model (LMM)"
+            result$model_type <- "Linear Mixed Model (LMM), time terms by likelihood ratio"
             result$time_effect_slope <- time_slope
             result$time_effect_pvalue <- time_pvalue
             result$effect_size <- time_slope
@@ -1499,12 +1503,12 @@ analyse_time_series <- function(methylation_values, timepoints, biological_group
           kw_test <- kruskal.test(methylation ~ time, data = df)
           time_pvalue <- kw_test$p.value
 
-          # Calculate eta-squared approximation (effect size)
-          eta_squared <- kw_test$statistic / (nrow(df) - 1)
+          # Epsilon-squared for the Kruskal-Wallis statistic. It is not an ANOVA eta-squared.
+          epsilon_squared <- kw_test$statistic / (nrow(df) - 1)
 
           result$model_type <- "Kruskal-Wallis"
           result$time_effect_pvalue <- time_pvalue
-          result$effect_size <- as.numeric(eta_squared)
+          result$effect_size <- as.numeric(epsilon_squared)
         }
       }
 
@@ -1512,17 +1516,21 @@ analyse_time_series <- function(methylation_values, timepoints, biological_group
       if (is_continuous && !is.na(result$time_effect_slope)) {
         slope <- result$time_effect_slope
 
-        # Calculate residuals to detect non-linearity
-        if (!is.null(biological_groups)) {
-          model_simple <- lm(methylation ~ time, data = df)
+        linear_fit <- lm(methylation ~ time, data = df)
+        quad_fit <- if (length(unique(df$time)) >= 3) {
+          tryCatch(lm(methylation ~ time + I(time^2), data = df), error = function(e) NULL)
         } else {
-          model_simple <- lm(methylation ~ time, data = df)
+          NULL
         }
-        residuals_sd <- sd(residuals(model_simple))
+        quad_p <- if (!is.null(quad_fit)) {
+          tryCatch(anova(linear_fit, quad_fit)[["Pr(>F)"]][2], error = function(e) NA_real_)
+        } else {
+          NA_real_
+        }
+        quad_coef <- if (!is.null(quad_fit)) coef(quad_fit)["I(time^2)"] else NA_real_
 
-        # Cluster assignment
-        if (residuals_sd > 2 * sd(df$methylation)) {
-          result$trajectory_cluster <- "U-shaped"
+        if (is.finite(quad_p) && quad_p < 0.05 && is.finite(quad_coef)) {
+          result$trajectory_cluster <- if (quad_coef > 0) "U-shaped" else "Inverted-U"
         } else if (slope > 0.5) {
           result$trajectory_cluster <- "Increasing"
         } else if (slope < -0.5) {
@@ -1862,9 +1870,13 @@ calculate_per_class_nested_cv_metrics <- function(nested_cv_predictions, positiv
     sensitivity <- ifelse(tp + fn > 0, tp / (tp + fn), NA)
     specificity <- ifelse(tn + fp > 0, tn / (tn + fp), NA)
     precision <- ifelse(tp + fp > 0, tp / (tp + fp), NA)
-    f1_score <- ifelse(!is.na(sensitivity) && !is.na(precision) && (precision + sensitivity) > 0,
-      2 * (precision * sensitivity) / (precision + sensitivity), NA
-    )
+    f1_score <- if (!is.na(sensitivity) && !is.na(precision) && (precision + sensitivity) > 0) {
+      2 * (precision * sensitivity) / (precision + sensitivity)
+    } else if ((tp + fp + fn) == 0) {
+      NA_real_
+    } else {
+      0
+    }
     accuracy <- (tp + tn) / nrow(fold_data)
 
     fold_metrics <- rbind(fold_metrics, data.frame(
@@ -2111,20 +2123,20 @@ calculate_study_stratified_performance <- function(predictions_data, sample_shee
 
 # Calculate Cohen's d effect size
 calculate_cohens_d <- function(group1, group2) {
-  mean1 <- mean(group1, na.rm = TRUE)
-  mean2 <- mean(group2, na.rm = TRUE)
-  sd1 <- sd(group1, na.rm = TRUE)
-  sd2 <- sd(group2, na.rm = TRUE)
-  n1 <- length(group1)
-  n2 <- length(group2)
-
-  # Pooled standard deviation
+  g1 <- group1[is.finite(group1)]
+  g2 <- group2[is.finite(group2)]
+  n1 <- length(g1)
+  n2 <- length(g2)
+  if (n1 < 2 || n2 < 2) {
+    return(NA_real_)
+  }
+  sd1 <- sd(g1)
+  sd2 <- sd(g2)
   pooled_sd <- sqrt(((n1 - 1) * sd1^2 + (n2 - 1) * sd2^2) / (n1 + n2 - 2))
-
-  # Cohen's d
-  d <- (mean1 - mean2) / pooled_sd
-
-  return(d)
+  if (!is.finite(pooled_sd) || pooled_sd == 0) {
+    return(NA_real_)
+  }
+  (mean(g1) - mean(g2)) / pooled_sd
 }
 
 # Analyse probability calibration
@@ -2408,21 +2420,27 @@ analyse_dmr_group_associations <- function(meth_matrix, sample_metadata, dmr_nam
     best_group <- "None"
 
     for (grp in groups) {
-      # Calculate one-vs-rest effect size
       grp_samples <- sample_metadata$actual_class == grp
       other_samples <- sample_metadata$actual_class != grp
+      grp_vals <- meth_matrix[i, grp_samples]
+      grp_vals <- grp_vals[is.finite(grp_vals)]
+      other_vals <- meth_matrix[i, other_samples]
+      other_vals <- other_vals[is.finite(other_vals)]
+      n_grp <- length(grp_vals)
+      n_other <- length(other_vals)
+      if (n_grp < 2 || n_other < 2) {
+        next
+      }
 
-      grp_mean <- mean(meth_matrix[i, grp_samples], na.rm = TRUE)
-      other_mean <- mean(meth_matrix[i, other_samples], na.rm = TRUE)
-      grp_sd <- sd(meth_matrix[i, grp_samples], na.rm = TRUE)
-      other_sd <- sd(meth_matrix[i, other_samples], na.rm = TRUE)
+      grp_mean <- mean(grp_vals)
+      other_mean <- mean(other_vals)
+      grp_sd <- sd(grp_vals)
+      other_sd <- sd(other_vals)
 
-      n_grp <- sum(grp_samples)
-      n_other <- sum(other_samples)
-
-      # Pooled SD for Cohen's d
       pooled_sd <- sqrt(((n_grp - 1) * grp_sd^2 + (n_other - 1) * other_sd^2) / (n_grp + n_other - 2))
-
+      if (!is.finite(pooled_sd) || pooled_sd == 0) {
+        next
+      }
       d <- abs(grp_mean - other_mean) / pooled_sd
 
       if (!is.na(d) && d > max_d) {
@@ -5519,7 +5537,10 @@ bootstrap_iteration <- function(b, meth_data, treatment, threshold, groups) {
   boot_idx <- c()
   for (grp in groups) {
     grp_idx <- which(treatment == grp)
-    boot_idx <- c(boot_idx, sample(grp_idx, length(grp_idx), replace = TRUE))
+    if (length(grp_idx) < 1L) {
+      next
+    }
+    boot_idx <- c(boot_idx, grp_idx[sample.int(length(grp_idx), length(grp_idx), replace = TRUE)])
   }
 
   # Bootstrap sample
@@ -5536,12 +5557,15 @@ bootstrap_iteration <- function(b, meth_data, treatment, threshold, groups) {
 
   if (length(group_levels) >= 2) {
     # For multiclass: calculate max pairwise difference
-    all_pairwise_diffs <- numeric(n_markers)
+    all_pairwise_diffs <- rep(NA_real_, n_markers)
 
     for (i in 1:(length(group_levels) - 1)) {
       for (j in (i + 1):length(group_levels)) {
         grp_i_idx <- treatment_boot == group_levels[i]
         grp_j_idx <- treatment_boot == group_levels[j]
+        if (sum(grp_i_idx) < 1L || sum(grp_j_idx) < 1L) {
+          next
+        }
 
         grp_i_means <- rowMeans(meth_boot[, grp_i_idx, drop = FALSE], na.rm = TRUE)
         grp_j_means <- rowMeans(meth_boot[, grp_j_idx, drop = FALSE], na.rm = TRUE)
@@ -5949,8 +5973,8 @@ dir.create(corr_dir, showWarnings = FALSE)
 
 # Calculate Pearson and Spearman correlations between SAMPLES (not DMRs)
 # meth_matrix is DMRs x Samples, so cor(meth_matrix) gives Sample x Sample correlation
-cor_pearson <- cor(meth_matrix, method = "pearson")
-cor_spearman <- cor(meth_matrix, method = "spearman")
+cor_pearson <- cor(meth_matrix, method = "pearson", use = "pairwise.complete.obs")
+cor_spearman <- cor(meth_matrix, method = "spearman", use = "pairwise.complete.obs")
 
 # Save correlation matrices
 write.csv(cor_pearson, file.path(corr_dir, "sample_correlation_matrix_pearson.csv"))
@@ -6012,6 +6036,10 @@ if ("all" %in% formats_to_generate) {
 }
 formats_to_generate <- gsub("jpg", "jpeg", formats_to_generate)
 
+cor_ready <- all(is.finite(cor_pearson))
+if (!cor_ready) {
+  cat("          [WARN] Some sample pairs have no shared markers. Correlation clustering is skipped.\n")
+} else {
 for (fmt in unique(formats_to_generate)) {
   plot_file <- file.path(corr_dir, sprintf("sample_correlation_heatmap.%s", fmt))
   open_plot_device(plot_file, width = 10, height = 10, res = 300)
@@ -6039,16 +6067,14 @@ cat(sprintf("          [OK] Created sample_correlation_heatmap in formats: %s\n"
 # Hierarchical clustering analysis
 hclust_result <- hclust(as.dist(1 - cor_pearson), method = "ward.D2")
 
-# Calculate cluster purity metrics
 # Cut tree to match number of biological groups
 n_groups <- length(unique(sample_metadata_for_heatmap$actual_class))
 clusters <- cutree(hclust_result, k = n_groups)
 
-# Calculate Rand index
 if (requireNamespace("fossil", quietly = TRUE)) {
   rand_index <- fossil::rand.index(clusters, as.numeric(factor(sample_metadata_for_heatmap$actual_class)))
+  cat(sprintf("          [OK] Rand index: %.3f\n", rand_index))
 } else {
-  # Simple purity calculation without fossil
   cluster_purity <- sapply(1:n_groups, function(i) {
     cluster_samples <- which(clusters == i)
     if (length(cluster_samples) == 0) {
@@ -6057,7 +6083,7 @@ if (requireNamespace("fossil", quietly = TRUE)) {
     group_counts <- table(sample_metadata_for_heatmap$actual_class[cluster_samples])
     max(group_counts) / sum(group_counts)
   })
-  rand_index <- mean(cluster_purity)
+  cat(sprintf("          [OK] Mean cluster purity: %.3f\n", mean(cluster_purity)))
 }
 
 # Save clustering results
@@ -6068,7 +6094,6 @@ clustering_results <- data.frame(
   stringsAsFactors = FALSE
 )
 write.csv(clustering_results, file.path(corr_dir, "hierarchical_clustering_results.csv"), row.names = FALSE)
-cat(sprintf("          [OK] Cluster purity (Rand-like index): %.3f\n", rand_index))
 
 # Create dendrogram with colored labels by group
 library(dendextend)
@@ -6103,6 +6128,7 @@ for (fmt in unique(formats_to_generate)) {
   dev.off()
 }
 cat(sprintf("          [OK] Created hierarchical_clustering_dendrogram in formats: %s\n", paste(formats_to_generate, collapse = ", ")))
+}
 
 log_section_end(6.6, "Sample correlation and hierarchical clustering")
 cat("\n")
@@ -6155,11 +6181,20 @@ if (nrow(edges_df) > 0) {
 
   # Build igraph network
   g <- graph_from_data_frame(edges_df[, c("from", "to")], directed = FALSE)
+  missing_nodes <- setdiff(rownames(cor_dmr), V(g)$name)
+  if (length(missing_nodes) > 0) {
+    g <- add_vertices(g, length(missing_nodes), name = missing_nodes)
+  }
 
   # Calculate network metrics
   n_nodes <- vcount(g)
   n_edges <- ecount(g)
   network_density <- edge_density(g)
+  write.csv(
+    data.frame(nodes = n_nodes, edges = n_edges, density = network_density, stringsAsFactors = FALSE),
+    file.path(network_dir, "dmr_network_summary.csv"),
+    row.names = FALSE
+  )
 
   cat(sprintf("          Network: %d nodes, %d edges, density = %.4f\n", n_nodes, n_edges, network_density))
 
@@ -7651,11 +7686,9 @@ if (!is.null(opt$time_analysis)) {
 
           # Combine all DMR data
           if (length(all_plot_data) > 0) {
-            combined_data <- do.call(rbind, all_plot_data)
+            time_series_plot <- do.call(rbind, all_plot_data)
 
-            # Sort timepoints correctly (handle week_1, week_2, etc.)
-            # Convert timepoint to ordered factor with natural sorting
-            timepoint_levels <- sort(unique(combined_data$Timepoint))
+            timepoint_levels <- sort(unique(time_series_plot$Timepoint))
 
             # Try to extract numbers for natural sorting (e.g., week_1 < week_2 < week_10)
             timepoint_order <- tryCatch(
@@ -7675,15 +7708,15 @@ if (!is.null(opt$time_analysis)) {
               }
             )
 
-            combined_data$Timepoint <- factor(combined_data$Timepoint, levels = timepoint_order)
+            time_series_plot$Timepoint <- factor(time_series_plot$Timepoint, levels = timepoint_order)
 
             # Order DMR_Label by p-value (already sorted in sig_dmrs)
-            combined_data$DMR_Label <- factor(combined_data$DMR_Label,
-              levels = unique(combined_data$DMR_Label)
+            time_series_plot$DMR_Label <- factor(time_series_plot$DMR_Label,
+              levels = unique(time_series_plot$DMR_Label)
             )
 
             # Calculate optimal grid dimensions
-            n_dmrs <- length(unique(combined_data$DMR_ID))
+            n_dmrs <- length(unique(time_series_plot$DMR_ID))
             ncol_facet <- min(6, max(3, ceiling(sqrt(n_dmrs))))
 
             # Calculate figure dimensions based on number of DMRs
@@ -7702,7 +7735,7 @@ if (!is.null(opt$time_analysis)) {
             }
 
             # Create faceted plot
-            p <- ggplot(combined_data, aes(x = Timepoint, y = Methylation, color = Group, group = Group)) +
+            p <- ggplot(time_series_plot, aes(x = Timepoint, y = Methylation, color = Group, group = Group)) +
               stat_summary(fun = mean, geom = "line", linewidth = 1.2) +
               stat_summary(fun = mean, geom = "point", size = 2) +
               stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2, alpha = 0.5) +
@@ -8082,9 +8115,10 @@ if (length(qc_columns) > 0) {
         }
         cat(sprintf("          Testing %d markers (user-specified)...\n", n_test))
       } else {
-        # Default: test 20 markers
+        # Default: test 20 markers. The seed keeps the same 20 markers on a repeat run.
         n_test <- min(20, nrow(meth_matrix))
-        test_indices <- sample(1:nrow(meth_matrix), n_test)
+        set.seed(1)
+        test_indices <- sample.int(nrow(meth_matrix), n_test)
         cat(sprintf("          Testing %d markers (default sample)...\n", n_test))
       }
 
@@ -8162,7 +8196,8 @@ if (length(qc_columns) > 0) {
                   covariate = col,
                   covar_estimate = coef_table[best_sub, "Estimate"],
                   covar_stderr = coef_table[best_sub, "Std. Error"],
-                  covar_tvalue = if (is.finite(omnibus_f)) omnibus_f else coef_table[best_sub, "t value"],
+                  covar_tvalue = coef_table[best_sub, "t value"],
+                  covar_omnibus_f = omnibus_f,
                   covar_pvalue = if (is.finite(omnibus_p)) omnibus_p else coef_table[best_sub, "Pr(>|t|)"],
                   model_rsquared = model_summary$r.squared,
                   stringsAsFactors = FALSE
@@ -8175,6 +8210,7 @@ if (length(qc_columns) > 0) {
                   covar_estimate = coef_table[covar_idx, "Estimate"],
                   covar_stderr = coef_table[covar_idx, "Std. Error"],
                   covar_tvalue = coef_table[covar_idx, "t value"],
+                  covar_omnibus_f = NA_real_,
                   covar_pvalue = coef_table[covar_idx, "Pr(>|t|)"],
                   model_rsquared = model_summary$r.squared,
                   stringsAsFactors = FALSE
@@ -8204,6 +8240,7 @@ if (length(qc_columns) > 0) {
           covar_estimate = numeric(),
           covar_stderr = numeric(),
           covar_tvalue = numeric(),
+          covar_omnibus_f = numeric(),
           covar_pvalue = numeric(),
           model_rsquared = numeric(),
           covar_adjusted = numeric(),
@@ -8517,7 +8554,7 @@ if (length(qc_columns) > 0) {
 
   # Add Linear Mixed Model results if available
   if (exists("lmm_summary_df") && nrow(lmm_summary_df) > 0) {
-    cat("\n\nLinear Mixed Model Association Results:\n", file = summary_con)
+    cat("\n\nLinear Model Association Results:\n", file = summary_con)
     cat(sprintf(
       "(Controlling for biological group | Significance threshold: %.3f | Multiple testing: %s)\n\n",
       sig_threshold, mt_method_display
@@ -8564,7 +8601,7 @@ if (length(qc_columns) > 0) {
       cat("  RECOMMENDATION: Review QC metrics and consider controlling for these variables in downstream analyses\n", file = summary_con)
     }
   } else {
-    cat("\nLinear Mixed Model analysis not performed or results not available\n", file = summary_con)
+    cat("\nLinear Model analysis not performed or results not available\n", file = summary_con)
   }
 }
 
@@ -9556,7 +9593,14 @@ if (opt$generate_markdown) {
         }
         md <- c(md, "")
 
-        md <- c(md, "> **Interpretation:** Hyperparameter tuning shows moderate variation across iterations, indicating the model architecture is relatively stable. Inner CV scores (range: 92.9-96.4%) validate that parameter optimisation generalises well. The narrow parameter ranges demonstrate the model is not prone to overfitting.")
+        finite_scores <- hyper_data$inner_cv_score[is.finite(hyper_data$inner_cv_score)]
+        if (length(finite_scores) > 0) {
+          md <- c(md, sprintf(
+            "> **Interpretation:** Inner CV scores in this run range from %.1f%% to %.1f%%.",
+            min(finite_scores) * 100,
+            max(finite_scores) * 100
+          ))
+        }
       }
       md <- c(md, "")
     }
@@ -10180,7 +10224,7 @@ if (opt$generate_markdown) {
     md <- c(md, "")
 
     if (!is.null(model_summary$method)) {
-      md <- c(md, sprintf("**Machine Learning Method:** %s (Neural Network)", model_summary$method))
+      md <- c(md, sprintf("**Machine Learning Method:** %s", model_summary$method))
       md <- c(md, "")
     }
 
@@ -10212,7 +10256,10 @@ if (opt$generate_markdown) {
       )
     }
 
-    md <- c(md, "> **Summary:** The model was trained using neural networks with systematic cross-validation to ensure robust generalisation to unseen data.")
+    md <- c(md, sprintf(
+      "> **Summary:** The model was trained with %s and cross-validation.",
+      if (!is.null(model_summary$method)) model_summary$method else "the saved classifier"
+    ))
     md <- c(md, "")
 
     if (!is.null(model_summary$hyperparameters)) {
@@ -10933,7 +10980,7 @@ if (opt$generate_markdown) {
       # NEW SECTION 1.7.5: Overall Methylation Comparison Between Groups
       md <- c(md, "### Overall DMR Methylation Comparison")
       md <- c(md, "")
-      md <- c(md, "To assess whether the identified DMRs show systematically different methylation levels between groups, we performed a statistical comparison of overall methylation values.")
+      md <- c(md, "The values below are the mean and median methylation of the selected markers in each group.")
       md <- c(md, "")
 
       # Calculate overall mean and median methylation per group across ALL DMRs
@@ -10961,74 +11008,6 @@ if (opt$generate_markdown) {
         grp_clean <- gsub("_", " ", dmr_group_analysis$groups[i])
         md <- c(md, sprintf("- **%s:** Mean = %.1f%%, Median = %.1f%%", grp_clean, group_overall_means[i], group_overall_medians[i]))
       }
-      md <- c(md, "")
-
-      # Perform statistical test
-      if (n_groups == 2) {
-        # Wilcoxon rank-sum test for 2 groups
-        grp1 <- dmr_group_analysis$groups[1]
-        grp2 <- dmr_group_analysis$groups[2]
-        grp1_col <- paste0("Mean_", make.names(grp1))
-        grp2_col <- paste0("Mean_", make.names(grp2))
-
-        if (grp1_col %in% colnames(assoc_data) && grp2_col %in% colnames(assoc_data)) {
-          wilcox_result <- wilcox.test(assoc_data[[grp1_col]], assoc_data[[grp2_col]], exact = FALSE)
-
-          md <- c(md, "**Statistical Test:** Wilcoxon Rank-Sum Test (Mann-Whitney U)")
-          md <- c(md, "")
-          md <- c(md, sprintf("- **Test statistic:** W = %.0f", wilcox_result$statistic))
-          md <- c(md, sprintf("- **p-value:** %.2e", wilcox_result$p.value))
-          md <- c(md, sprintf(
-            "- **Interpretation:** %s",
-            ifelse(wilcox_result$p.value < 0.05,
-              sprintf(
-                "**Significant difference** (p < 0.05): %s shows %.1f%% %s median methylation than %s across DMRs (median difference: %.1f%%).",
-                gsub("_", " ", grp1),
-                abs(group_overall_medians[1] - group_overall_medians[2]),
-                ifelse(group_overall_medians[1] > group_overall_medians[2], "higher", "lower"),
-                gsub("_", " ", grp2),
-                abs(group_overall_medians[1] - group_overall_medians[2])
-              ),
-              sprintf(
-                "No significant difference (p >= 0.05) in overall methylation between %s and %s.",
-                gsub("_", " ", grp1),
-                gsub("_", " ", grp2)
-              )
-            )
-          ))
-        }
-      } else if (n_groups > 2) {
-        # Kruskal-Wallis test for >2 groups
-        # Reshape data for test
-        melt_data <- data.frame()
-        for (grp in dmr_group_analysis$groups) {
-          mean_col <- paste0("Mean_", make.names(grp))
-          if (mean_col %in% colnames(assoc_data)) {
-            melt_data <- rbind(melt_data, data.frame(
-              methylation = assoc_data[[mean_col]],
-              group = grp
-            ))
-          }
-        }
-
-        if (nrow(melt_data) > 0) {
-          kruskal_result <- kruskal.test(methylation ~ group, data = melt_data)
-
-          md <- c(md, "**Statistical Test:** Kruskal-Wallis Rank Sum Test")
-          md <- c(md, "")
-          md <- c(md, sprintf("- **Test statistic:** H = %.2f", kruskal_result$statistic))
-          md <- c(md, sprintf("- **Degrees of freedom:** %d", kruskal_result$parameter))
-          md <- c(md, sprintf("- **p-value:** %.2e", kruskal_result$p.value))
-          md <- c(md, sprintf(
-            "- **Interpretation:** %s",
-            ifelse(kruskal_result$p.value < 0.05,
-              "**Significant difference** (p < 0.05): At least one group shows different methylation levels across DMRs compared to others.",
-              "No significant difference (p >= 0.05) in overall methylation between groups."
-            )
-          ))
-        }
-      }
-
       md <- c(md, "")
       md <- c(md, "")
       md <- c(md, "---")
@@ -11169,11 +11148,11 @@ if (opt$generate_markdown) {
     # 1.9.3 Cluster Quality Metrics
     md <- c(md, "#### Cluster Quality Assessment")
     md <- c(md, "")
-    md <- c(md, "We assessed how well unsupervised hierarchical clustering recovers the true biological groups using the **Rand index** (or mean cluster purity if the `fossil` package is unavailable).")
+    md <- c(md, "We assessed how well unsupervised hierarchical clustering recovers the true biological groups using mean cluster purity.")
     md <- c(md, "")
     md <- c(md, "**Interpretation of metrics:**")
     md <- c(md, "")
-    md <- c(md, "- **Rand Index**: Measures agreement between clustering and true labels")
+    md <- c(md, "- **Cluster purity**: The share of the most common group inside each cluster, averaged across clusters")
     md <- c(md, "  - **0.9-1.0**: Excellent recovery of biological groups")
     md <- c(md, "  - **0.7-0.9**: Good clustering, minor misassignments")
     md <- c(md, "  - **0.5-0.7**: Moderate agreement")
@@ -11195,7 +11174,7 @@ if (opt$generate_markdown) {
       })
       mean_purity <- mean(cluster_purity, na.rm = TRUE)
 
-      md <- c(md, sprintf("**Observed Rand Index**: %.3f", mean_purity))
+      md <- c(md, sprintf("**Observed cluster purity**: %.3f", mean_purity))
       md <- c(md, "")
     }
 
@@ -11244,12 +11223,16 @@ if (opt$generate_markdown) {
       n_edges <- nrow(edges)
 
       if (n_edges > 0) {
-        # Determine threshold from edges (should be consistent with processing)
-        # We use adaptive threshold selection (0.7, 0.6, or 0.5)
+        summary_file <- file.path(network_dir, "dmr_network_summary.csv")
+        if (file.exists(summary_file)) {
+          net_summary <- read.csv(summary_file, stringsAsFactors = FALSE)
+          n_nodes <- net_summary$nodes[1]
+          density <- net_summary$density[1]
+        } else {
+          n_nodes <- length(unique(c(edges$from, edges$to)))
+          density <- n_edges / (n_nodes * (n_nodes - 1) / 2)
+        }
         threshold_used <- if (max(abs(edges$correlation)) > 0.69) 0.7 else if (max(abs(edges$correlation)) > 0.59) 0.6 else 0.5
-
-        n_nodes <- length(unique(c(edges$from, edges$to)))
-        density <- n_edges / (n_nodes * (n_nodes - 1) / 2)
 
         md <- c(md, sprintf("**Correlation threshold**: |r| > %.1f (adaptive selection)", threshold_used))
         md <- c(md, sprintf("**Total edges**: %d", n_edges))
@@ -11555,28 +11538,29 @@ if (opt$generate_markdown) {
 
       if (nrow(case_samples) > 0 && nrow(ref_samples) > 0) {
         meth_cols <- grep("^DMR_", colnames(combined_data), value = TRUE)
+        meth_cols <- meth_cols[!meth_cols %in% c("DMR_Label", "DMR_ID")]
 
-        case_vec <- as.vector(as.matrix(case_samples[, meth_cols, drop = FALSE]))
-        ref_vec <- as.vector(as.matrix(ref_samples[, meth_cols, drop = FALSE]))
+        marker_mean <- function(frame, col) mean(frame[[col]], na.rm = TRUE)
+        case_by_marker <- vapply(meth_cols, function(col) marker_mean(case_samples, col), numeric(1))
+        ref_by_marker <- vapply(meth_cols, function(col) marker_mean(ref_samples, col), numeric(1))
 
-        case_mean <- mean(case_vec, na.rm = TRUE)
-        case_sd <- sd(case_vec, na.rm = TRUE)
-        case_median <- median(case_vec, na.rm = TRUE)
-        case_q1 <- quantile(case_vec, 0.25, na.rm = TRUE)
-        case_q3 <- quantile(case_vec, 0.75, na.rm = TRUE)
+        case_mean <- mean(case_by_marker, na.rm = TRUE)
+        case_sd <- sd(case_by_marker, na.rm = TRUE)
+        case_median <- median(case_by_marker, na.rm = TRUE)
+        case_q1 <- quantile(case_by_marker, 0.25, na.rm = TRUE)
+        case_q3 <- quantile(case_by_marker, 0.75, na.rm = TRUE)
         case_iqr <- case_q3 - case_q1
 
-        ref_mean <- mean(ref_vec, na.rm = TRUE)
-        ref_sd <- sd(ref_vec, na.rm = TRUE)
-        ref_median <- median(ref_vec, na.rm = TRUE)
-        ref_q1 <- quantile(ref_vec, 0.25, na.rm = TRUE)
-        ref_q3 <- quantile(ref_vec, 0.75, na.rm = TRUE)
+        ref_mean <- mean(ref_by_marker, na.rm = TRUE)
+        ref_sd <- sd(ref_by_marker, na.rm = TRUE)
+        ref_median <- median(ref_by_marker, na.rm = TRUE)
+        ref_q1 <- quantile(ref_by_marker, 0.25, na.rm = TRUE)
+        ref_q3 <- quantile(ref_by_marker, 0.75, na.rm = TRUE)
         ref_iqr <- ref_q3 - ref_q1
 
-        # Positive class minus the reference group, matching the differential test.
         meth_diff_mean <- case_mean - ref_mean
         meth_diff_median <- case_median - ref_median
-        cohens_d <- calculate_cohens_d(case_vec, ref_vec)
+        cohens_d <- calculate_cohens_d(case_by_marker, ref_by_marker)
 
         md <- c(md, sprintf(
           "These averages compare the positive class **%s** with the reference group **%s**. Difference is %s minus %s. Other groups are not included.",
@@ -11586,6 +11570,8 @@ if (opt$generate_markdown) {
           md <- c(md, "")
           md <- c(md, "The marker file lists more than one name under the reference column. This summary uses only the first name, which is the reference group.")
         }
+        md <- c(md, "")
+        md <- c(md, "Each marker is averaged within a group first. The mean, SD, median, and Cohen's d below are then taken across markers. The sample size is the number of animals.")
         md <- c(md, "")
         md <- c(md, "**Population Methylation Statistics:**")
         md <- c(md, "")
@@ -11609,9 +11595,9 @@ if (opt$generate_markdown) {
 
         shapiro_ref <- tryCatch(
           {
-            n_ref <- sum(!is.na(ref_vec))
+            n_ref <- sum(is.finite(ref_by_marker))
             if (n_ref > 3 && n_ref < 5000) {
-              shapiro.test(ref_vec[!is.na(ref_vec)])
+              shapiro.test(ref_by_marker[is.finite(ref_by_marker)])
             } else {
               NULL
             }
@@ -11621,9 +11607,9 @@ if (opt$generate_markdown) {
 
         shapiro_case <- tryCatch(
           {
-            n_case <- sum(!is.na(case_vec))
+            n_case <- sum(is.finite(case_by_marker))
             if (n_case > 3 && n_case < 5000) {
-              shapiro.test(case_vec[!is.na(case_vec)])
+              shapiro.test(case_by_marker[is.finite(case_by_marker)])
             } else {
               NULL
             }
@@ -11682,10 +11668,12 @@ if (opt$generate_markdown) {
         } else {
           "no methylation difference"
         }
-        var_direction <- if (case_sd < ref_sd) {
-          "reduced variability suggests a stereotyped"
+        var_direction <- if (!is.finite(case_sd) || !is.finite(ref_sd)) {
+          "spread across markers could not be compared, which leaves an unclear"
+        } else if (case_sd < ref_sd) {
+          "smaller spread of marker means suggests a more even"
         } else {
-          "increased variability suggests a heterogeneous"
+          "larger spread of marker means suggests a more mixed"
         }
 
         md <- c(md, sprintf(
@@ -12350,17 +12338,17 @@ if (opt$generate_markdown) {
   md <- c(md, "")
   md <- c(md, "**Model Performance:**")
   if (exists("overall_accuracy")) {
-    md <- c(md, sprintf("- Test set accuracy: %.1f%% (independent holdout)", overall_accuracy * 100))
+    md <- c(md, sprintf("- Test set accuracy: %.1f%%", overall_accuracy * 100))
   }
   if (exists("overall_auc")) {
-    md <- c(md, sprintf("- ROC-AUC: %.3f (excellent discrimination)", overall_auc))
+    md <- c(md, sprintf("- ROC-AUC: %.3f", overall_auc))
   }
   if (exists("overall_pr_auc")) {
-    md <- c(md, sprintf("- PR-AUC: %.3f (robust to class imbalance)", overall_pr_auc))
+    md <- c(md, sprintf("- PR-AUC: %.3f", overall_pr_auc))
   }
   if (exists("cv_detailed") && cv_detailed$available) {
     md <- c(md, sprintf(
-      "- CV consistency: SD<%.1f%% across %d folds",
+      "- Cross-validation accuracy SD: %.1f%% across %d folds",
       sd(cv_detailed$data$accuracy) * 100, cv_detailed$n_folds
     ))
   }
@@ -12368,27 +12356,27 @@ if (opt$generate_markdown) {
 
   md <- c(md, "**Biological Robustness:**")
   if (exists("dmr_details")) {
-    md <- c(md, sprintf("- %d statistically significant DMRs (all FDR<0.05)", nrow(dmr_details)))
+    md <- c(md, sprintf("- DMRs in this model: %d", nrow(dmr_details)))
   }
   if (exists("cohens_d")) {
-    md <- c(md, sprintf("- Large effect size: Cohen's d=%.2f", abs(cohens_d)))
+    md <- c(md, sprintf("- Cohen's d: %.2f", abs(cohens_d)))
   }
   if (exists("marker_stability") && nrow(marker_stability) > 0) {
     pct_stable <- round(100 * sum(marker_stability$stable) / nrow(marker_stability), 1)
-    md <- c(md, sprintf("- %.0f%% markers show high bootstrap stability (>=70%%)", pct_stable))
+    md <- c(md, sprintf("- Markers with bootstrap stability of at least 70%%: %.0f%%", pct_stable))
   }
   md <- c(md, "")
 
   md <- c(md, "**Technical Validity:**")
   if (exists("covariate_summary")) {
-    n_sig <- sum(covariate_summary$n_significant_adjusted > 0)
+    n_sig <- sum(covariate_summary$n_significant_adjusted > 0, na.rm = TRUE)
     md <- c(md, sprintf(
-      "- %d/%d technical covariates show associations (all non-significant after FDR)",
+      "- Technical covariates still associated after FDR correction: %d of %d",
       n_sig, nrow(covariate_summary)
     ))
   }
   if (exists("batch_effects_assessment") && batch_effects_assessment$available) {
-    md <- c(md, "- PCA/UMAP: samples cluster by biology, not technical factors")
+    md <- c(md, "- Batch effects were assessed with PCA and UMAP.")
   }
   md <- c(md, "")
 
@@ -12400,13 +12388,12 @@ if (opt$generate_markdown) {
     ))
   }
   if (exists("calibration_analysis") && calibration_analysis$available) {
-    md <- c(md, "- Well-calibrated probabilities suitable for decision thresholds")
+    md <- c(md, "- Probability calibration is included above.")
   }
   if (exists("class_metrics") && length(class_metrics) > 0) {
-    # Find best specificity among classes
-    best_spec <- max(sapply(class_metrics, function(x) ifelse("Specificity" %in% names(x), x$Specificity, 0)), na.rm = TRUE)
-    if (best_spec >= 0.99) {
-      md <- c(md, sprintf("- High specificity achieved: %.0f%% in best-performing class", best_spec * 100))
+    best_spec <- max(sapply(class_metrics, function(x) ifelse("Specificity" %in% names(x), x$Specificity, NA_real_)), na.rm = TRUE)
+    if (is.finite(best_spec)) {
+      md <- c(md, sprintf("- Best class specificity: %.0f%%", best_spec * 100))
     }
   }
   md <- c(md, "")
@@ -12431,20 +12418,19 @@ if (opt$generate_markdown) {
     md <- c(md, "- Further validation on independent cohorts recommended before clinical translation")
     md <- c(md, "- Model performance should be interpreted cautiously given limited feature set")
     md <- c(md, "")
-    md <- c(md, "The model demonstrates acceptable validation for initial publication, but additional development and external validation are recommended before considering clinical applications.")
+    md <- c(md, "External validation on an independent cohort is the next step before a clinical claim.")
   } else {
-    # Larger marker panel - more confident conclusion
-    md <- c(md, "This comprehensive validation demonstrates that the MethylSense DNA methylation classifier shows promising performance:")
+    md <- c(md, "This validation report covers the MethylSense classifier.")
     md <- c(md, "")
-    md <- c(md, "1. **Rigorous model development:** Nested cross-validation with hyperparameter optimisation and independent test set validation")
+    md <- c(md, "1. Nested cross-validation was used for hyperparameter optimisation, with a separate test set.")
 
-    n_dmrs_text <- if (!is.na(n_dmrs)) sprintf("%d statistically significant DMRs", n_dmrs) else "statistically significant DMRs"
-    md <- c(md, sprintf("2. **Biological signal:** %s identified with large effect sizes", n_dmrs_text))
+    n_dmrs_text <- if (!is.na(n_dmrs)) sprintf("%d DMRs are in the model", n_dmrs) else "The model DMRs are listed above"
+    md <- c(md, sprintf("2. %s.", n_dmrs_text))
 
-    md <- c(md, "3. **Technical validity:** Batch effects assessed; biological signal evaluated across dimensionality reduction analyses")
-    md <- c(md, "4. **Model performance:** Evaluated across multiple metrics including accuracy, sensitivity, specificity, and calibration")
+    md <- c(md, "3. Batch effects and technical covariates were assessed.")
+    md <- c(md, "4. Accuracy, sensitivity, specificity, and calibration were scored where those results exist.")
     md <- c(md, "")
-    md <- c(md, "The model demonstrates validation metrics suitable for publication. External validation on independent cohorts is recommended before considering clinical translation.")
+    md <- c(md, "External validation on an independent cohort is the next step before a clinical claim.")
   }
   md <- c(md, "")
 

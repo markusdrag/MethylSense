@@ -5,8 +5,8 @@
 # ================================================================================
 #
 # Script Name: MethylSense_analysis.R
-# Version: 6.3.5
-# Date: 2026-12-03
+# Version: 6.3.7
+# Date: 2026-12-07
 # GitHub: https://github.com/markusdrag/MethylSense
 # Authors: Markus Hodal Drag, Christina Hvilsom, Louise Ladefoged Poulsen,
 #          Henrik Elvang Jensen, Stamatios Alan Tahas, Christoph Leineweber,
@@ -44,8 +44,8 @@
 # ================================================================================
 
 # Script version for logging. The package version lives in MethylSense_version.R.
-SCRIPT_VERSION <- "6.3.5"
-SCRIPT_DATE <- "2026-12-03"
+SCRIPT_VERSION <- "6.3.7"
+SCRIPT_DATE <- "2026-12-07"
 
 cmd_args_ver <- commandArgs(trailingOnly = FALSE)
 file_arg_ver <- grep("^--file=", cmd_args_ver, value = TRUE)
@@ -2550,8 +2550,12 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
     )
     plot_height <- 7.5
   }
+  # patchwork before 1.3.0 fails while collecting guides with current ggplot2.
+  # Those runs keep each legend on its own panel.
+  if (utils::packageVersion("patchwork") >= "1.3.0") {
+    combined <- combined + patchwork::plot_layout(guides = "collect")
+  }
   combined <- combined +
-    patchwork::plot_layout(guides = "collect") +
     patchwork::plot_annotation(
       title = paste0("DMR #", dmr_number, ": CpG methylation profile"),
       subtitle = paste0(
@@ -3447,6 +3451,9 @@ generate_final_analysis_report <- function(summary_csv_path, output_dir) {
     md <- c(md, "- Case sensitivity is the recall of one named group. Set `--positive_class` to make that the headline number.")
   }
   md <- c(md, sprintf("- **Accuracy:** %s", fmt_pct_ci(best_metrics$acc, best_metrics$acc_lo, best_metrics$acc_hi)))
+  if (!is.na(best_metrics$acc_lo)) {
+    md <- c(md, "The confidence interval treats each repeat as a separate draw. The repeats share animals, so the interval is narrow.")
+  }
   if (!is.na(best_metrics$auc)) {
     md <- c(md, sprintf("- **AUC:** %.3f", best_metrics$auc))
   }
@@ -4769,6 +4776,75 @@ process_treatment_groups <- function(treatment_info, group_names = NULL, treatme
   ))
 }
 
+# Name each row of a marker matrix with the methylKit sample id, then look up
+# its label by that id. A positional slice is used only when the two vectors
+# already have the same length and no sample ids are available.
+stamp_sample_ids <- function(x) {
+  uid <- character(0)
+  if (exists("united", inherits = TRUE)) {
+    uid <- tryCatch(methylKit::getSampleID(get("united", inherits = TRUE)), error = function(e) character(0))
+  }
+  if (length(uid) != nrow(x) && exists("meth", inherits = TRUE)) {
+    uid <- tryCatch(methylKit::getSampleID(get("meth", inherits = TRUE)), error = function(e) character(0))
+  }
+  if (length(uid) == nrow(x)) {
+    rownames(x) <- uid
+  }
+  x
+}
+
+labels_for_samples <- function(sample_ids, n_samples) {
+  named <- NULL
+  if (exists("sample_labels_vec", inherits = TRUE)) {
+    candidate <- get("sample_labels_vec", inherits = TRUE)
+    if (!is.null(candidate) && length(candidate) > 0 && !is.null(names(candidate))) {
+      named <- candidate
+    }
+  }
+  if (is.null(named) && exists("treatment_info", inherits = TRUE) && exists("meth", inherits = TRUE)) {
+    lab <- get("treatment_info", inherits = TRUE)
+    meth_ids <- tryCatch(methylKit::getSampleID(get("meth", inherits = TRUE)), error = function(e) character(0))
+    if (length(lab) == length(meth_ids) && length(meth_ids) > 0) {
+      named <- stats::setNames(as.character(lab), meth_ids)
+    }
+  }
+  if (!is.null(sample_ids) && !is.null(named) && length(sample_ids) == n_samples && all(sample_ids %in% names(named))) {
+    values <- as.character(named[sample_ids])
+    lv <- if (exists("treatment_info", inherits = TRUE) && is.factor(get("treatment_info", inherits = TRUE))) {
+      levels(get("treatment_info", inherits = TRUE))
+    } else {
+      unique(values)
+    }
+    return(factor(values, levels = lv))
+  }
+  lab <- if (exists("treatment_processed", inherits = TRUE) && !is.null(get("treatment_processed", inherits = TRUE))) {
+    get("treatment_processed", inherits = TRUE)$labels
+  } else if (exists("treatment_info", inherits = TRUE)) {
+    get("treatment_info", inherits = TRUE)
+  } else {
+    NULL
+  }
+  if (is.null(lab) || length(lab) != n_samples) {
+    stop(paste(
+      "[ERROR] The marker matrix has", n_samples,
+      "samples and the treatment labels have", length(lab),
+      ". Sample ids could not be matched."
+    ))
+  }
+  factor(lab)
+}
+
+finite_or_na <- function(x) {
+  x <- x[is.finite(x)]
+  if (length(x) == 0L) {
+    NA_real_
+  } else if (length(x) == 1L) {
+    x
+  } else {
+    mean(x)
+  }
+}
+
 # ---------------------------
 # WINDOW GENERATION FUNCTIONS - NOT INCLUDED
 # ---------------------------
@@ -4974,7 +5050,7 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
           metric = "Accuracy", verbose = 0
         )
       } else if (model_name == "nb") {
-        set.seed(7)
+        if (isTRUE(opt$reproducible)) set.seed(7)
         nb_grid <- expand.grid(usekernel = TRUE, adjust = 1, fL = c(0.2, 0.5, 0.8))
         model_fit <- train_quietly(label ~ .,
           data = train_data, method = "nb", metric = nb_metric,
@@ -5180,7 +5256,12 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                   )
 
                   best_params <- as.character(jsonlite::toJSON(model_fit_cv$bestTune))
-                  inner_score <- max(model_fit_cv$results[[metric]], na.rm = TRUE)
+                  score_col <- model_fit_cv$metric
+                  if (is.null(score_col) || !score_col %in% names(model_fit_cv$results)) {
+                    score_col <- metric
+                  }
+                  inner_vals <- model_fit_cv$results[[score_col]]
+                  inner_score <- if (is.null(inner_vals)) NA_real_ else finite_or_na(max(inner_vals, na.rm = TRUE))
 
                   hyperparameter_results <- rbind(hyperparameter_results, data.frame(
                     fold_num = eval_counter,
@@ -7172,8 +7253,8 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
 
         # Validate AUC
         if (is.na(auc_value) || !is.finite(auc_value)) {
-          log_warning("Invalid AUC value, setting to 0", "ROC")
-          auc_value <- 0
+          log_warning("Invalid AUC value", "ROC")
+          auc_value <- NA_real_
         }
 
         log_msg(paste("[OK] Binary ROC AUC:", round(auc_value, 3)))
@@ -11530,15 +11611,15 @@ for (region_idx in seq_along(region_data)) {
         # Reconstruct ml_data from precomputed matrix
         log_msg("[PROCESS] Reconstructing ml_data from precomputed matrix...")
 
-        # Get treatment labels
-        if (exists("treatment_processed") && !is.null(treatment_processed)) {
-          y <- factor(treatment_processed$labels[1:nrow(X_all_dmrs)])
-        } else {
-          y <- factor(treatment_info[1:nrow(X_all_dmrs)])
-        }
+        X_all_dmrs <- stamp_sample_ids(as.data.frame(X_all_dmrs))
+        y <- labels_for_samples(rownames(X_all_dmrs), nrow(X_all_dmrs))
 
         # Create ml_data from precomputed matrix
-        ml_data <- bind_cols(X_all_dmrs, label = y)
+        precomputed_ids <- rownames(X_all_dmrs)
+        ml_data <- as.data.frame(bind_cols(X_all_dmrs, label = y))
+        if (!is.null(precomputed_ids) && length(precomputed_ids) == nrow(ml_data)) {
+          rownames(ml_data) <- precomputed_ids
+        }
 
         # Verify
         log_msg(paste("[OK] Reconstructed ml_data:", nrow(ml_data), "samples x", ncol(ml_data), "columns"))
@@ -12203,9 +12284,7 @@ for (region_idx in seq_along(region_data)) {
           log_warning("Failed to extract methylation data", reg_label)
           next
         }
-        if (isTRUE(opt$no_leakage) && nrow(X_all_dmrs) == length(methylKit::getSampleID(united))) {
-          rownames(X_all_dmrs) <- methylKit::getSampleID(united)
-        }
+        X_all_dmrs <- stamp_sample_ids(X_all_dmrs)
 
         # Update dmrs to match what we extracted
         dmrs <- subset_dmrs
@@ -12413,12 +12492,8 @@ for (region_idx in seq_along(region_data)) {
       # Create ml_data before the marker loop
       log_msg("[SETUP] Creating ml_data object for machine learning...")
 
-      # Get treatment labels that match the sample count in X_all_dmrs
-      if (exists("treatment_processed") && !is.null(treatment_processed)) {
-        y <- factor(treatment_processed$labels[1:nrow(X_all_dmrs)])
-      } else {
-        y <- factor(treatment_info[1:nrow(X_all_dmrs)])
-      }
+      X_all_dmrs <- stamp_sample_ids(as.data.frame(X_all_dmrs))
+      y <- labels_for_samples(rownames(X_all_dmrs), nrow(X_all_dmrs))
 
       # ===== FILTER TO KEEP ONLY SELECTED GROUPS =====
       log_msg(paste("[FILTER] Initial sample count:", length(y)))
@@ -12452,10 +12527,6 @@ for (region_idx in seq_along(region_data)) {
         log_msg(paste("[OK] Final ml_data after filtering:", length(y), "samples in", length(levels(y)), "classes"))
       }
 
-      # Create the ml_data object (ALL DMRs, not just top N)
-      ml_data <- bind_cols(X_all_dmrs, label = y)
-
-      # Verify dimensions match
       if (length(y) != nrow(X_all_dmrs)) {
         log_error(paste(
           "Treatment length mismatch - X_all_dmrs has", nrow(X_all_dmrs),
@@ -12464,14 +12535,10 @@ for (region_idx in seq_along(region_data)) {
         next # Skip this region
       }
 
-      # Create the ml_data object (ALL DMRs, not just top N)
-      noleak_sample_ids <- rownames(X_all_dmrs)
-      ml_data <- bind_cols(X_all_dmrs, label = y)
-      if (isTRUE(opt$no_leakage)) {
-        ml_data <- as.data.frame(ml_data)
-        if (!is.null(noleak_sample_ids) && length(noleak_sample_ids) == nrow(ml_data)) {
-          rownames(ml_data) <- noleak_sample_ids
-        }
+      sample_ids <- rownames(X_all_dmrs)
+      ml_data <- as.data.frame(bind_cols(X_all_dmrs, label = y))
+      if (!is.null(sample_ids) && length(sample_ids) == nrow(ml_data)) {
+        rownames(ml_data) <- sample_ids
       }
 
       log_msg("===== DEBUG: ml_data after creation =====")
@@ -12632,6 +12699,7 @@ for (region_idx in seq_along(region_data)) {
         }
         # ============== END OF NEW CODE ==============
 
+        class_counts <- table(ml_data_subset$label)
         small_classes <- names(class_counts[class_counts < 4])
 
         if (length(small_classes) > 0) {
@@ -12686,6 +12754,7 @@ for (region_idx in seq_along(region_data)) {
         train_data <- imputed_split$train
         test_data <- imputed_split$test
         train_feature_medians <- imputed_split$medians
+        split_unmatched <- character(0)
 
         if (!is.null(predefined_assignments)) {
           verbose_msg("Applying predefined train/test split from Excel file...")
@@ -12701,6 +12770,7 @@ for (region_idx in seq_along(region_data)) {
           train_data <- imputed_predef$train
           test_data <- imputed_predef$test
           train_feature_medians <- imputed_predef$medians
+          split_unmatched <- split_result$unmatched_samples
           log_msg("[DATA] Predefined split applied before the train and test files are written:")
           log_msg(paste("   Matched samples:", split_result$matched_samples, "of", nrow(ml_data_subset)))
           log_msg(paste("   Training set:", nrow(train_data), "samples"))
@@ -12782,17 +12852,26 @@ for (region_idx in seq_along(region_data)) {
         train_count <- nrow(train_data)
         test_count <- nrow(test_data)
 
-        if ((train_count + test_count) != total_samples) {
+        n_unmatched <- if (exists("split_unmatched")) length(split_unmatched) else 0L
+        if ((train_count + test_count + n_unmatched) != total_samples) {
           validation_passed <- FALSE
           error_msg <- paste(
             "CRITICAL ERROR: Sample count mismatch!",
             "Original:", total_samples,
             "Train:", train_count,
             "Test:", test_count,
-            "Total:", train_count + test_count
+            "Unmatched:", n_unmatched,
+            "Total:", train_count + test_count + n_unmatched
           )
           log_error(error_msg, "SAMPLE COUNT MISMATCH")
           validation_log <- c(validation_log, error_msg)
+        } else if (n_unmatched > 0) {
+          success_msg <- paste(
+            "[PASS] VALIDATION PASSED:", train_count, "train +", test_count, "test.",
+            n_unmatched, "unmatched samples stay out of both sets."
+          )
+          log_msg(success_msg)
+          validation_log <- c(validation_log, success_msg)
         } else {
           success_msg <- paste(
             "[PASS] VALIDATION PASSED: All", total_samples, "samples accounted for",
@@ -12989,7 +13068,7 @@ for (region_idx in seq_along(region_data)) {
           log_msg("[WARN] Proceeding with ML on < 10 samples.")
         }
 
-        class_table <- table(ml_data$label)
+        class_table <- table(ml_data_subset$label)
         # Class balance validation
         log_msg(paste("DEBUG: Class table details:"))
         for (i in 1:length(class_table)) {
@@ -13024,13 +13103,16 @@ for (region_idx in seq_along(region_data)) {
           paste0("split_", reg_label, "_", n_markers, "markers.csv")
         )
 
+        in_train <- rownames(ml_data_subset) %in% rownames(train_data)
+        in_test <- rownames(ml_data_subset) %in% rownames(test_data)
+        split_assignment <- ifelse(in_train, "train", ifelse(in_test, "test", "unmatched"))
+        if (exists("split_unmatched") && length(split_unmatched) > 0) {
+          split_assignment[rownames(ml_data_subset) %in% split_unmatched] <- "unmatched"
+        }
         split_record <- data.frame(
           sample_id = rownames(ml_data_subset),
           actual_class = ml_data_subset$label,
-          split_assignment = ifelse(1:nrow(ml_data_subset) %in%
-            match(rownames(train_data), rownames(ml_data_subset)),
-          "train", "test"
-          ),
+          split_assignment = split_assignment,
           marker_count = n_markers,
           stringsAsFactors = FALSE
         )
@@ -13174,7 +13256,7 @@ for (region_idx in seq_along(region_data)) {
                 )
               } else if (model_name == "nb") {
                 # Naive Bayes
-                set.seed(7)
+                if (isTRUE(opt$reproducible)) set.seed(7)
                 Grid <- expand.grid(usekernel = TRUE, adjust = 1, fL = c(0.2, 0.5, 0.8))
                 model_fit <- train_quietly(
                   label ~ .,
@@ -13244,9 +13326,10 @@ for (region_idx in seq_along(region_data)) {
                 # Glmnet
                 if (opt$reproducible) {
                   set.seed(123)
-                  seeds <- vector(mode = "list", length = 31)
-                  for (i in 1:30) seeds[[i]] <- sample.int(1000, 100)
-                  seeds[[31]] <- sample.int(1000, 1)
+                  n_seeds <- as.integer(train_cv_folds) * 3L + 1L
+                  seeds <- vector(mode = "list", length = n_seeds)
+                  for (i in seq_len(n_seeds - 1L)) seeds[[i]] <- sample.int(1000, 100)
+                  seeds[[n_seeds]] <- sample.int(1000, 1)
 
                   ctrl_reproducible <- trainControl(
                     method = "repeatedcv", number = train_cv_folds, repeats = 3,
@@ -13545,7 +13628,7 @@ for (region_idx in seq_along(region_data)) {
                   }
 
                   # Calculate AUC with proper error handling and multi-class support
-                  auc <- 0
+                  auc <- NA_real_
                   tryCatch(
                     {
                       n_classes <- length(levels(result$actual_labels))
@@ -13583,7 +13666,7 @@ for (region_idx in seq_along(region_data)) {
                           log_msg(paste("[OK] Binary AUC:", round(auc, 3)))
                         } else {
                           log_warning(paste("Positive class column", pos_class, "not found in predictions"))
-                          auc <- 0
+                          auc <- NA_real_
                         }
                       } else {
                         # ===== MULTI-CLASS CLASSIFICATION =====
@@ -13621,18 +13704,18 @@ for (region_idx in seq_along(region_data)) {
 
                       # Sanity check
                       if (is.na(auc) || !is.finite(auc)) {
-                        log_warning("AUC calculation returned invalid value, setting to 0")
-                        auc <- 0
+                        log_warning("AUC calculation returned an invalid value")
+                        auc <- NA_real_
                       }
                     },
                     error = function(e) {
                       log_warning(paste("AUC calculation failed:", e$message), "AUC calculation")
-                      auc <- 0
+                      auc <- NA_real_
                     }
                   )
 
                   # ===== PR-AUC CALCULATION (FRIDAY EDITION!) =====
-                  pr_auc <- 0
+                  pr_auc <- NA_real_
                   tryCatch(
                     {
                       n_classes <- length(levels(result$actual_labels))
@@ -13684,13 +13767,13 @@ for (region_idx in seq_along(region_data)) {
                       }
 
                       if (is.na(pr_auc) || !is.finite(pr_auc)) {
-                        log_warning("PR-AUC calculation returned invalid value, setting to 0")
-                        pr_auc <- 0
+                        log_warning("PR-AUC calculation returned an invalid value")
+                        pr_auc <- NA_real_
                       }
                     },
                     error = function(e) {
                       log_warning(paste("PR-AUC calculation failed:", e$message), "PR-AUC calculation")
-                      pr_auc <- 0
+                      pr_auc <- NA_real_
                     }
                   )
 
@@ -13702,12 +13785,12 @@ for (region_idx in seq_along(region_data)) {
                   log_msg(paste("Warning: Error in metrics calculation:", e$message))
                   log_msg("Continuing with basic results...")
 
-                  # Set safe defaults
-                  sensitivity <- c(0)
-                  specificity <- c(0)
-                  f1_score <- c(0)
-                  auc <- 0
-                  pr_auc <- 0
+                  # A failed metric stays blank so a later table does not treat it as a real zero.
+                  sensitivity <- c(NA_real_)
+                  specificity <- c(NA_real_)
+                  f1_score <- c(NA_real_)
+                  auc <- NA_real_
+                  pr_auc <- NA_real_
                 }
               )
 
@@ -14019,14 +14102,14 @@ for (region_idx in seq_along(region_data)) {
                 model = model_name,
                 markers = n_markers,
                 accuracy = result$accuracy,
-                auc = ifelse(is.na(auc), 0, auc),
-                pr_auc = ifelse(exists("pr_auc") && !is.na(pr_auc), pr_auc, 0),
-                mean_sensitivity = ifelse(length(sensitivity) > 0, mean(sensitivity, na.rm = TRUE), 0),
-                mean_specificity = ifelse(length(specificity) > 0, mean(specificity, na.rm = TRUE), 0),
+                auc = finite_or_na(auc),
+                pr_auc = finite_or_na(if (exists("pr_auc")) pr_auc else NA_real_),
+                mean_sensitivity = finite_or_na(sensitivity),
+                mean_specificity = finite_or_na(specificity),
                 pos_class_sensitivity = pos_sens_main,
                 pos_class_specificity = pos_spec_main,
                 positive_class = if (!is.null(opt$positive_class)) opt$positive_class else NA_character_,
-                mean_f1 = ifelse(length(f1_score) > 0, mean(f1_score, na.rm = TRUE), 0),
+                mean_f1 = finite_or_na(f1_score),
                 train_time_sec = result$model_time,
                 test_ratio = opt$test_ratio,
                 train_samples = nrow(train_data),
@@ -14112,11 +14195,11 @@ for (region_idx in seq_along(region_data)) {
                     metric = c("Accuracy", "AUC", "PR_AUC", "Mean_Sensitivity", "Mean_Specificity", "Mean_F1"),
                     value = c(
                       result$accuracy,
-                      ifelse(exists("auc") && !is.na(auc), auc, 0),
-                      ifelse(exists("pr_auc") && !is.na(pr_auc), pr_auc, 0),
-                      ifelse(exists("sensitivity") && length(sensitivity) > 0, mean(sensitivity, na.rm = TRUE), 0),
-                      ifelse(exists("specificity") && length(specificity) > 0, mean(specificity, na.rm = TRUE), 0),
-                      ifelse(exists("f1_score") && length(f1_score) > 0, mean(f1_score, na.rm = TRUE), 0)
+                      finite_or_na(if (exists("auc")) auc else NA_real_),
+                      finite_or_na(if (exists("pr_auc")) pr_auc else NA_real_),
+                      finite_or_na(if (exists("sensitivity")) sensitivity else NA_real_),
+                      finite_or_na(if (exists("specificity")) specificity else NA_real_),
+                      finite_or_na(if (exists("f1_score")) f1_score else NA_real_)
                     ),
                     stringsAsFactors = FALSE
                   )

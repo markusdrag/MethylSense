@@ -17,14 +17,14 @@
 # - Region size optimisation analysis
 #
 # Author: Markus Hodal Drag
-# Version: 6.0.9
-# Date: 2026-12-03
+# Version: 6.0.11
+# Date: 2026-12-07
 # GitHub: https://github.com/markusdrag/MethylSense
 #
 # ================================================================================
 
-SCRIPT_VERSION <- "6.0.9"
-SCRIPT_DATE <- "2026-12-03"
+SCRIPT_VERSION <- "6.0.11"
+SCRIPT_DATE <- "2026-12-07"
 
 # ================================================================================
 # LOAD REQUIRED LIBRARIES
@@ -566,9 +566,10 @@ dmr_counts_long <- reshape2::melt(dmr_counts_df[, c("Region_Size_Label", "Non_Si
 dmr_counts_long$Region_Size_Label <- order_region_sizes(dmr_counts_long$Region_Size_Label)
 dmr_counts_df$Region_Size_Label <- order_region_sizes(dmr_counts_df$Region_Size_Label)
 
+sig_dmr_label <- sprintf("Significant DMRs (FDR < %.2f)", opt$volcano_q_threshold)
 dmr_counts_long$Category <- factor(dmr_counts_long$Category,
   levels = c("Non_Significant_MRs", "Significant_DMRs"),
-  labels = c("Non-significant MRs", "Significant DMRs (FDR<0.05)")
+  labels = c("Non-significant MRs", sig_dmr_label)
 )
 
 p1 <- ggplot(dmr_counts_long, aes(x = Region_Size_Label, y = Count, fill = Category)) +
@@ -584,7 +585,7 @@ p1 <- ggplot(dmr_counts_long, aes(x = Region_Size_Label, y = Count, fill = Categ
     aes(x = Region_Size_Label, y = Total_MRs, label = sprintf("%.1f%%", DMR_Rate_Percent), fill = NULL),
     vjust = -0.5, size = 4, fontface = "bold"
   ) +
-  scale_fill_manual(values = c("Non-significant MRs" = "gray70", "Significant DMRs (FDR<0.05)" = "#E31A1C")) +
+  scale_fill_manual(values = setNames(c("gray70", "#E31A1C"), c("Non-significant MRs", sig_dmr_label))) +
   scale_y_continuous(labels = scales::comma) + # Add comma formatting
   labs(
     title = "DMR detection across region sizes",
@@ -676,6 +677,21 @@ if (!is.null(contrast_label)) {
 
 # Continue in next message due to length...
 
+neg_log10_fdr <- function(q, q_threshold) {
+  q <- as.numeric(q)
+  out <- rep(NA_real_, length(q))
+  positive <- is.finite(q) & q > 0
+  out[positive] <- -log10(pmin(q[positive], 1))
+  zero <- is.finite(q) & q <= 0
+  if (any(zero)) {
+    floor_line <- -log10(max(q_threshold, 1e-300))
+    finite_vals <- out[is.finite(out)]
+    cap <- if (length(finite_vals) > 0) max(finite_vals, floor_line) else floor_line
+    out[zero] <- cap
+  }
+  out
+}
+
 # ================================================================================
 # 2. VOLCANO PLOT (EFFECT SIZE VS SIGNIFICANCE)
 # ================================================================================
@@ -690,7 +706,7 @@ for (region_size in names(all_dmr_data)) {
   dmr_data <- all_dmr_data[[region_size]]
 
   # Prepare volcano data
-  dmr_data$neg_log10_qvalue <- -log10(dmr_data$qvalue)
+  dmr_data$neg_log10_qvalue <- neg_log10_fdr(dmr_data$qvalue, opt$volcano_q_threshold)
   dmr_data$Category <- volcano_category(
     dmr_data$qvalue, dmr_data$meth_difference, dmr_data$direction,
     opt$volcano_q_threshold, opt$volcano_meth_threshold
@@ -715,7 +731,7 @@ cat(sprintf("[OK] Saved: %s\n\n", file.path(stats_dir, "volcano_plot_stats.csv")
 # Create faceted volcano plot with proper ordering
 all_volcano_data <- do.call(rbind, lapply(names(all_dmr_data), function(region_size) {
   dmr_data <- all_dmr_data[[region_size]]
-  dmr_data$neg_log10_qvalue <- -log10(dmr_data$qvalue)
+  dmr_data$neg_log10_qvalue <- neg_log10_fdr(dmr_data$qvalue, opt$volcano_q_threshold)
   dmr_data$Category <- volcano_category(
     dmr_data$qvalue, dmr_data$meth_difference, dmr_data$direction,
     opt$volcano_q_threshold, opt$volcano_meth_threshold
@@ -1736,25 +1752,7 @@ markdown_lines <- c(
     length(region_sizes),
     min(dmr_counts_df$DMR_Rate_Percent),
     max(dmr_counts_df$DMR_Rate_Percent)
-  )
-)
-
-if ("1000" %in% names(all_dmr_data)) {
-  markdown_lines <- c(
-    markdown_lines,
-    sprintf(
-      "The majority of DMRs showed hypermethylation (%.1f%%) with mean effect size of +%.2f%%, ",
-      pct_hyper, mean_hyper
-    ),
-    sprintf(
-      "while hypomethylated regions (%.1f%%) showed mean effect size of %.2f%%. ",
-      100 - pct_hyper, mean_hypo
-    )
-  )
-}
-
-markdown_lines <- c(
-  markdown_lines,
+  ),
   "Chromosomal distribution revealed DMR hotspots on specific chromosomes, and sample-level clustering confirmed distinct methylation patterns between infection status groups. ",
   "Coverage quality was consistent across region sizes, ensuring robust statistical inference.",
   "",
@@ -1803,7 +1801,13 @@ for (region_size in names(all_meth_objects)) {
     # We want a long-format dataframe: [Sample_ID, Group, Methylation_Value]
     meth_data <- getData(meth_obj)
     sig_dmr_indices <- which(getData(meth_obj)$dmr_id %in% sig_dmrs$dmr_id)
-    if (length(sig_dmr_indices) == 0) sig_dmr_indices <- seq_len(min(nrow(sig_dmrs), nrow(meth_obj)))
+    if (length(sig_dmr_indices) == 0) {
+      cat(sprintf(
+        "[WARN] %s bp: marker ids did not match the methylation object. This window size is left out of the ridge plot.\n",
+        region_size
+      ))
+      next
+    }
 
     temp_list <- list()
     for (i in seq_along(meth_obj@sample.ids)) {
@@ -1999,11 +2003,5 @@ if (opt$generate_pdf) {
     cat("[WARNING] pandoc not found. PDF generation requires pandoc.\n")
     cat("[INFO] Install pandoc: https://pandoc.org/installing.html\n")
     cat("[INFO] Markdown report is available at: %s\n", markdown_path)
-  }
-}
-
-if (dir.exists(opt$analysis_dir)) {
-  if (methylsense_refresh_plots(opt$analysis_dir, overview_dir = opt$output_dir, only = "overview")) {
-    cat("[PLOT] Volcano redrawn with MethylSense_plots.py\n")
   }
 }
