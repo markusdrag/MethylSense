@@ -26,12 +26,14 @@ Feed it Nanopore (or Illumina) methylation calls from samples with a known diagn
 
 In practice, the pipeline handles four jobs:
 
-1. **Find differentially methylated regions (DMRs).** It pools CpG calls into genomic windows and, by default, tests the positive class against `--reference_class`. Extra groups stay in the classifier. Pass `--omnibus` when the DMR list should instead be every window where any group differs. The default test uses methylKit (Akalin et al., 2012) with Benjamini-Hochberg FDR correction, and batch or study covariates can be included in that same contrast.
+1. **Find differentially methylated regions (DMRs).** It pools CpG calls into genomic windows and, by default, tests the positive class against `--reference_class`. The default test uses methylKit (Akalin et al., 2012) with Benjamini-Hochberg FDR correction, and batch or study covariates can be included in that same contrast.
 2. **Train and honestly validate machine learning classifiers.** It turns the top DMRs into candidate marker panels and compares up to ten algorithms through caret (Kuhn, 2008), including Random Forest, SVM, XGBoost, Elastic Net and LDA. Every model can be checked four ways: an independent held-out test set, Monte Carlo cross-validation, nested cross-validation, and an optional leakage-free marker check (`--no_leakage`) that satisfies even the sternest Reviewer #2.
 3. **Diagnose new, unseen samples.** Once you pick a winning model, MethylSense applies it to new patient samples and reports a class prediction, a probability for every group and a confidence flag so uncertain calls are handed to a human instead of guessed blindly.
 4. **Generate publication-ready reports and figures.** You get interactive HTML reports plus ROC curves, confusion matrices, CpG-level profiles with Ensembl-style chromosome rulers and gene tracks, UMAP and PCA embeddings, marker stability plots and pre-analytical quality control.
 
 MethylSense was originally built to diagnose *Aspergillus fumigatus* infection in birds from host cell-free DNA methylation, where it reached about 92% accuracy in Monte Carlo cross-validation ([Drag et al., 2026](https://doi.org/10.1128/jcm.01054-25)).
+
+For questions or comments, you are welcome to drop me an email at markus.drag@sund.ku.dk.
 
 <img src="logos/methylsense_workflow_simple.svg" alt="MethylSense workflow" style="max-width: 700px; width: 100%; height: auto;">
 
@@ -57,7 +59,7 @@ MethylSense was originally built to diagnose *Aspergillus fumigatus* infection i
 
 ## Before you start
 
-**You need CpG methylation calls and genomic windows.** MethylSense reads `modkit pileup` bedMethyl files directly. Two companion pipelines prepare those inputs for you:
+**You need CpG methylation calls in bed format and genomic windows.** MethylSense reads `modkit pileup` bedMethyl files directly. Two companion pipelines prepare those inputs for you:
 
 | Tool | What it does |
 |------|--------------|
@@ -84,7 +86,7 @@ cd MethylSense
 Rscript MethylSense_installer.R
 ```
 
-The installer checks every required CRAN and Bioconductor package, installs anything that is missing, and prints a clear pass-or-fail summary at the end with hints if a system library is needed. Expect 15 to 45 minutes depending on how many packages you already have, which makes it a great moment to brew a fresh pot of coffee.
+The installer checks every required CRAN and Bioconductor package, installs anything that is missing, and prints a clear pass-or-fail summary at the end with hints if a system library is needed. Expect 15 to 45 minutes depending on how many packages you already have.
 
 Verify that everything loaded cleanly:
 
@@ -171,6 +173,8 @@ Rscript MethylSense_load_data.R \
 ```
 
 **What happens here:** Each sample's bedMethyl file is read straight from `modkit pileup`, filtered to a single modification code (5mC by default) and minimum read depth, and packed into one compressed methylKit object (`*_methylRaw.qs2`). Before finishing, the script reads that `.qs2` file back and compares it site by site against the original bedMethyl files, checking that methylated and unmethylated columns were not swapped and that read counts add up. Every sample gets a `PASS`, `WARN` or `FAIL` in `*_load_QC_report.txt` so bad inputs get caught before you spend an hour training models on nonsense. The bundled example files are written so this step finishes with `PASS` on every sample.
+
+Put in the name of your own `.qs2` file, and the name of your own model directory.
 
 ### Step 2: Find DMRs, train models and check for data leakage
 
