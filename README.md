@@ -18,6 +18,16 @@
 
 ---
 
+> [!NOTE]
+> **NEW in analysis 6.3.10 — low-memory mode**
+>
+> Heavy Nanopore methylation sequencing runs no longer need a ~100 GB node.
+>
+> - **64 GB RAM and up** (workstations, fat laptops): keep one combined `.qs2` and run analysis with `--low_memory TRUE`. Peak RAM in benchmarking was about 41–47 GB.
+> - **About 16 GB RAM** (typical laptops, small Slurm jobs): convert with `--split_existing`, then pass the split folder to analysis with `--low_memory TRUE` so samples stream one at a time. Same DMR test and models.
+>
+> Worked example with copy-paste commands: [Step 2b: Low-memory mode on laptops and workstations](#step-2b-low-memory-mode-on-laptops-and-workstations) in the Quick start.
+
 ## What is MethylSense?
 
 MethylSense is a sort-of "semi-automated" R pipeline that trains, tests and cross-validates machine learning models to diagnose clinical infections or inflammatory conditions using (drum roll) epigenetics!
@@ -36,21 +46,6 @@ MethylSense was originally built to diagnose *Aspergillus fumigatus* infection i
 For questions or comments, you are welcome to drop me an email at markus.drag@sund.ku.dk.
 
 <img src="logos/methylsense_workflow_simple.svg" alt="MethylSense workflow" style="max-width: 700px; width: 100%; height: auto;">
-
-<div style="border: 1px solid #1b6ca8; border-left: 6px solid #1b6ca8; border-radius: 8px; padding: 16px 18px; margin: 20px 0; background: #f7fbff; color: #1a2332;">
-
-<strong style="color: #1a2332;">NEW in analysis 6.3.10 — low-memory mode</strong>
-
-<p style="margin: 10px 0 8px 0; color: #1a2332;">Heavy Nanopore methylation sequencing runs no longer need a ~100 GB node.</p>
-
-<ul style="margin: 0 0 8px 1.2em; padding: 0; color: #1a2332;">
-<li style="color: #1a2332;"><strong style="color: #1a2332;">64 GB RAM and up</strong> (workstations, fat laptops): keep one combined <code style="color: #1a2332; background: #e6eef6;">.qs2</code> and run analysis with <code style="color: #1a2332; background: #e6eef6;">--low_memory TRUE</code>. Peak RAM in benchmarking was about 41–47 GB.</li>
-<li style="color: #1a2332;"><strong style="color: #1a2332;">About 16 GB RAM</strong> (typical laptops, small Slurm jobs): convert with <code style="color: #1a2332; background: #e6eef6;">--split_existing</code>, then pass the split folder to analysis with <code style="color: #1a2332; background: #e6eef6;">--low_memory TRUE</code> so samples stream one at a time. Same DMR test and models.</li>
-</ul>
-
-</div>
-
-Worked example with copy-paste commands: [Step 2b: Low-memory mode on laptops and workstations](#step-2b-low-memory-mode-on-laptops-and-workstations) in the Quick start.
 
 ---
 
