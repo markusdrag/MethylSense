@@ -8,8 +8,8 @@
 #          saved object against the raw files site by site.
 #
 # Author: Markus Hodal Drag
-# Version: 6.1.6
-# Release Date: 2026-12-03
+# Version: 6.1.7
+# Release Date: 2026-12-13
 # GitHub: https://github.com/markusdrag/MethylSense
 #
 # Citation:
@@ -22,8 +22,8 @@
 #
 # ================================================================================
 
-SCRIPT_VERSION <- "6.1.6"
-SCRIPT_DATE <- "2026-12-03"
+SCRIPT_VERSION <- "6.1.7"
+SCRIPT_DATE <- "2026-12-13"
 
 suppressPackageStartupMessages({
   library(optparse)
@@ -170,18 +170,69 @@ option_list <- list(
     action = "store_true",
     default = FALSE,
     help = "Disable parallel processing"
+  ),
+  make_option("--split_qs2",
+    action = "store_true",
+    default = FALSE,
+    help = paste(
+      "Write one small .qs2 per sample plus a manifest.rds folder instead of one",
+      "combined .qs2. Keep the single .qs2 as the default on HPC. Use this when",
+      "analysis will run on a laptop or a Slurm job with about 8 to 16 GB RAM,",
+      "so MethylSense can stream one sample at a time. [default: %default]"
+    )
+  ),
+  make_option("--split_existing",
+    type = "character",
+    default = NULL,
+    help = paste(
+      "Convert an existing combined .qs2 (or .qs) into a per-sample split folder",
+      "without re-reading bedMethyl files. Writes <stem>_split/ next to the file",
+      "unless --output_dir is set. Other load flags are ignored in this mode."
+    ),
+    metavar = "FILE"
   )
 )
 
 parser <- OptionParser(
   usage = "%prog [options]",
   option_list = option_list,
-  description = "\nMethylSense Data Preprocessing Pipeline\nReads modkit bedMethyl files into a methylRawList and verifies it against the raw files",
-  epilogue = "Example:\n  Rscript MethylSense_load_data.R --species 'Minipig' --sample_sheet samples.xlsx --bed_dir ./beds --output_dir ./processed"
+  description = paste(
+    "\nMethylSense Data Preprocessing Pipeline\n",
+    "Reads modkit bedMethyl files into a methylRawList and verifies it against the raw files.\n",
+    "By default one combined .qs2 is written. Pass --split_qs2 for a per-sample folder",
+    " that analysis can stream on a low-RAM machine."
+  ),
+  epilogue = paste(
+    "Examples:\n",
+    "  Rscript MethylSense_load_data.R --species 'Minipig' --sample_sheet samples.xlsx --bed_dir ./beds --output_dir ./processed\n",
+    "  Rscript MethylSense_load_data.R --species 'Chicken' --sample_sheet samples.xlsx --bed_dir ./beds --output_dir ./processed --split_qs2\n",
+    "  Rscript MethylSense_load_data.R --split_existing ./processed/20261203_Chicken_n124_methylRaw.qs2"
+  )
 )
 
 opt <- parse_args(parser)
 if (isTRUE(opt$keep_first)) opt$write_nond <- TRUE
+if (is.null(opt$split_qs2)) opt$split_qs2 <- FALSE
+
+# Standalone conversion of an existing combined qs2 into a split folder.
+if (!is.null(opt$split_existing) && nzchar(opt$split_existing)) {
+  qs_path <- opt$split_existing
+  if (!file.exists(qs_path)) {
+    stop("\nError: --split_existing file not found: ", qs_path, "\n", call. = FALSE)
+  }
+  out_dir <- NULL
+  if (!is.null(opt$output_dir) && nzchar(opt$output_dir)) {
+    stem <- sub("\\.(qs2|qs)$", "", basename(qs_path), ignore.case = TRUE)
+    out_dir <- file.path(opt$output_dir, paste0(stem, "_split"))
+  }
+  cat("Converting combined methylation object to a per-sample split folder...\n")
+  cat("  Input:  ", qs_path, "\n")
+  split_dir <- split_existing_methylsense_qs(qs_path, out_dir)
+  cat("  Output: ", split_dir, "\n")
+  cat("  Pass this folder (or its manifest.rds) to MethylSense_analysis.R --qs_file\n")
+  cat("  when you want analysis to stream one sample at a time on a low-RAM machine.\n")
+  quit(save = "no", status = 0)
+}
 
 if (is.null(opt$species) || is.null(opt$sample_sheet) ||
   is.null(opt$bed_dir) || is.null(opt$output_dir)) {
@@ -487,6 +538,15 @@ if (!is.null(opt$mapq_column) && !is.null(opt$min_mapq)) {
   cat("  MAPQ Filter:         Disabled\n")
 }
 cat("  Missing files:      ", ifelse(opt$allow_missing, "Skipped and reported", "Stop the run"), "\n")
+cat(
+  "  Output format:      ",
+  ifelse(
+    isTRUE(opt$split_qs2),
+    "Per-sample .qs2 folder + manifest.rds (--split_qs2)",
+    "One combined .qs2 (default)"
+  ),
+  "\n"
+)
 if (opt$force_convert) {
   cat("  Note: --force_convert is ignored. Version 6.1.0 reads bedMethyl files directly.\n")
 }
@@ -808,12 +868,29 @@ cat("Step 4: Saving processed data\n")
 cat("================================================================================\n\n")
 
 file_prefix <- paste0(today, "_", gsub(" ", "_", opt$species))
-outfile <- file.path(opt$output_dir, paste0(file_prefix, "_n", length(meth_obj), "_methylRaw.qs2"))
-qs2::qs_save(meth_obj, outfile)
-cat("methylRaw object: ", basename(outfile), "\n\n")
-
 expected_ids <- sheet$ID
 expected_treatment <- as.integer(sheet$treatMethylkit)
+split_mode <- isTRUE(opt$split_qs2)
+
+if (split_mode) {
+  outfile <- file.path(
+    opt$output_dir,
+    paste0(file_prefix, "_n", length(meth_obj), "_methylRaw_split")
+  )
+  cat("Writing per-sample .qs2 files (stream-friendly for low-RAM analysis)...\n")
+  outfile <- write_methylsense_split_dataset(
+    meth_obj,
+    outfile,
+    assembly = assembly_name
+  )
+  cat("Split dataset folder: ", outfile, "\n")
+  cat("  Pass this folder (or its manifest.rds) to --qs_file for low-RAM analysis.\n\n")
+} else {
+  outfile <- file.path(opt$output_dir, paste0(file_prefix, "_n", length(meth_obj), "_methylRaw.qs2"))
+  qs2::qs_save(meth_obj, outfile)
+  cat("methylRaw object: ", basename(outfile), "\n\n")
+}
+
 rm(meth_obj)
 invisible(gc())
 
@@ -825,19 +902,40 @@ cat("===========================================================================
 cat("Step 5: QC of the saved object against the raw bedMethyl files\n")
 cat("================================================================================\n\n")
 
-reloaded <- read_methylsense_qs(outfile)
-
-object_checks <- c(
-  is_methylRawList = methods::is(reloaded, "methylRawList"),
-  sample_count = length(reloaded) == length(expected_ids),
-  sample_ids_in_order = identical(as.character(getSampleID(reloaded)), expected_ids),
-  treatment_in_order = identical(as.integer(getTreatment(reloaded)), expected_treatment)
-)
+split_manifest <- NULL
+if (split_mode) {
+  split_manifest <- read_methylsense_manifest(outfile)
+  object_checks <- c(
+    is_split_manifest = identical(as.character(split_manifest$format), "methylsense_split_qs2"),
+    sample_count = length(split_manifest$sample_id) == length(expected_ids),
+    sample_ids_in_order = identical(as.character(split_manifest$sample_id), expected_ids),
+    treatment_in_order = identical(as.integer(split_manifest$treatment), expected_treatment)
+  )
+} else {
+  reloaded <- read_methylsense_qs(outfile)
+  object_checks <- c(
+    is_methylRawList = methods::is(reloaded, "methylRawList"),
+    sample_count = length(reloaded) == length(expected_ids),
+    sample_ids_in_order = identical(as.character(getSampleID(reloaded)), expected_ids),
+    treatment_in_order = identical(as.integer(getTreatment(reloaded)), expected_treatment)
+  )
+}
 
 verify_sample <- function(k) {
   tryCatch(
     {
-      got <- as.data.table(getData(reloaded[[k]]))
+      if (split_mode) {
+        sample_obj <- read_methylsense_sample(split_manifest, k)
+        got <- as.data.table(getData(sample_obj))
+        sample_id_ok <- identical(
+          as.character(tryCatch(sample_obj@sample.id, error = function(e) split_manifest$sample_id[[k]])),
+          build_qc$sample[k]
+        ) || identical(as.character(split_manifest$sample_id[[k]]), build_qc$sample[k])
+        rm(sample_obj)
+      } else {
+        got <- as.data.table(getData(reloaded[[k]]))
+        sample_id_ok <- identical(getSampleID(reloaded[[k]]), build_qc$sample[k])
+      }
       got[, chr := as.character(chr)]
       want_code <- build_qc$mod_code[k]
 
@@ -859,7 +957,7 @@ verify_sample <- function(k) {
 
       data.table(
         sample = build_qc$sample[k],
-        qc_sample_id_matches = identical(getSampleID(reloaded[[k]]), build_qc$sample[k]),
+        qc_sample_id_matches = isTRUE(sample_id_ok),
         qc_sites_in_object = nrow(got),
         qc_sites_expected_from_bed = nrow(raw),
         qc_sites_only_in_object = sum(is.na(m$n_mod)),
@@ -965,7 +1063,11 @@ fwrite(qc, qc_csv)
 
 final_outfile <- outfile
 if (!all_pass) {
-  final_outfile <- sub("\\.qs2$", "_QC_FAILED.qs2", outfile)
+  if (split_mode) {
+    final_outfile <- paste0(outfile, "_QC_FAILED")
+  } else {
+    final_outfile <- sub("\\.qs2$", "_QC_FAILED.qs2", outfile)
+  }
   invisible(file.rename(outfile, final_outfile))
 }
 
@@ -986,9 +1088,14 @@ report <- c(
   "  data) pass with a warning.",
   "  Repeated rows for the same chromosome, start and strand are collapsed first.",
   "  Identical copies are kept once, and rows with different counts are added.",
-  "  The saved .qs2 is read back from disk. Every site is matched to that collapsed",
-  "  file by chromosome, start and strand. numCs must equal the collapsed column 12",
-  "  and numTs must equal the collapsed column 13 at every site.",
+  if (split_mode) {
+    "  Each per-sample .qs2 in the split folder is read back from disk."
+  } else {
+    "  The saved .qs2 is read back from disk."
+  },
+  "  Every site is matched to that collapsed file by chromosome, start and strand.",
+  "  numCs must equal the collapsed column 12 and numTs must equal the collapsed",
+  "  column 13 at every site.",
   "",
   "Object checks:",
   paste0("  ", names(object_checks), ": ", ifelse(object_checks, "OK", "FAILED")),

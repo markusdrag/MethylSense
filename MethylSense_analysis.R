@@ -5,8 +5,8 @@
 # ================================================================================
 #
 # Script Name: MethylSense_analysis.R
-# Version: 6.3.7
-# Date: 2026-12-07
+# Version: 6.3.10
+# Date: 2026-12-11
 # GitHub: https://github.com/markusdrag/MethylSense
 # Authors: Markus Hodal Drag, Christina Hvilsom, Louise Ladefoged Poulsen,
 #          Henrik Elvang Jensen, Stamatios Alan Tahas, Christoph Leineweber,
@@ -44,8 +44,8 @@
 # ================================================================================
 
 # Script version for logging. The package version lives in MethylSense_version.R.
-SCRIPT_VERSION <- "6.3.7"
-SCRIPT_DATE <- "2026-12-07"
+SCRIPT_VERSION <- "6.3.10"
+SCRIPT_DATE <- "2026-12-14"
 
 cmd_args_ver <- commandArgs(trailingOnly = FALSE)
 file_arg_ver <- grep("^--file=", cmd_args_ver, value = TRUE)
@@ -248,6 +248,10 @@ show_help <- function() {
   cat("                        Requires --cv_repeats > 0 and a fresh differential test\n")
   cat("                        Adds about one differential test per outer training set\n")
   cat("                        Writes both accuracies and the marker overlap to the report\n")
+  cat("\n")
+  cat("  --low_memory          One chromosome at a time, for a machine under about 100 GB,\n")
+  cat("                        including a laptop. Same DMR test. Longer run.\n")
+  cat("                        Uses 2 cores unless you also set --cores.\n")
   cat("\n")
   cat("  Cross-Validation Types Explained:\n")
   cat("    Regular CV:  Fast, good for development\n")
@@ -1808,6 +1812,85 @@ create_output_structure <- function(base_output_dir) {
 # Extract individual CpG positions within DMRs for PCR primer design
 # =============================================================================
 
+# Keep CpGs whose start sits inside a DMR. One sample is read at a time so
+# the report does not hold every CpG from every sample at once.
+# sample_source may be a methylRawList or a split manifest list.
+low_memory_cpgs_in_dmrs <- function(sample_source, dmr_dt, sample_groups,
+                                    scale_factors = NULL,
+                                    keep_chroms = NULL,
+                                    drop_chroms = NULL) {
+  log_msg("[LOWMEM] Reading one sample at a time and keeping CpGs inside DMRs")
+  dmr_key <- data.table::data.table(
+    chr = as.character(dmr_dt$chr),
+    start = as.numeric(dmr_dt$start),
+    end = as.numeric(dmr_dt$end),
+    dmr_number = seq_len(nrow(dmr_dt)),
+    dmr_id = as.character(dmr_dt$dmr_id),
+    dmr_start = as.numeric(dmr_dt$start),
+    dmr_end = as.numeric(dmr_dt$end)
+  )
+  data.table::setkey(dmr_key, chr, start, end)
+  dmr_chrs <- unique(dmr_key$chr)
+  is_split <- is.list(sample_source) && !is.null(sample_source$rel_path) &&
+    !is.null(sample_source$sample_id)
+  n <- if (is_split) length(sample_source$sample_id) else length(sample_source)
+  if (is.null(scale_factors) || length(scale_factors) != n) {
+    scale_factors <- rep(1, n)
+  }
+  pieces <- vector("list", n)
+  for (i in seq_len(n)) {
+    if (i %% 20 == 0 || i == n) {
+      log_msg(paste("  Processing sample", i, "/", n))
+    }
+    if (is_split) {
+      sample_obj <- read_methylsense_sample(sample_source, i)
+      sample_obj <- scale_and_filter_sample_df(
+        sample_obj,
+        scale_factor = scale_factors[[i]],
+        keep_chroms = keep_chroms,
+        drop_chroms = drop_chroms
+      )
+      sample_data <- getData(sample_obj)
+      rm(sample_obj)
+    } else {
+      sample_data <- getData(sample_source[[i]])
+    }
+    if (nrow(sample_data) < 1L) next
+    cpg <- data.table::data.table(
+      chr = as.character(sample_data$chr),
+      start = as.numeric(sample_data$start),
+      end = as.numeric(sample_data$start),
+      cpg_end = as.numeric(sample_data$end),
+      numCs = as.numeric(sample_data$numCs),
+      numTs = as.numeric(sample_data$numTs)
+    )
+    cpg <- cpg[chr %in% dmr_chrs]
+    if (nrow(cpg) < 1L) next
+    data.table::setkey(cpg, chr, start, end)
+    hits <- data.table::foverlaps(cpg, dmr_key, type = "within", nomatch = NULL)
+    if (nrow(hits) < 1L) next
+    hits[, meth_pct := numCs / (numCs + numTs) * 100]
+    # foverlaps keeps the DMR start in `start` and the CpG start in `i.start`.
+    pieces[[i]] <- hits[, .(
+      chr,
+      start = i.start,
+      end = cpg_end,
+      meth_pct,
+      sample_id = i,
+      group = sample_groups[[i]],
+      dmr_number,
+      dmr_id,
+      dmr_start,
+      dmr_end
+    )]
+    rm(sample_data, cpg, hits)
+    if (i %% 5L == 0L) invisible(gc(verbose = FALSE))
+  }
+  pieces <- pieces[!vapply(pieces, is.null, logical(1))]
+  if (length(pieces) < 1L) return(NULL)
+  data.table::rbindlist(pieces)
+}
+
 #' Extract CpG-level details from DMRs
 #'
 #' For each DMR, extract individual CpG positions and calculate per-CpG statistics
@@ -1890,6 +1973,35 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector,
     stop(paste("[ERROR] CpG report found groups that are not in --group_names:", paste(unknown_groups, collapse = ", ")))
   }
 
+  dmr_dt <- data.table::as.data.table(dmr_df)
+  dmr_dt$dmr_id <- paste0("chr", dmr_dt$chr, ":", dmr_dt$start, "-", dmr_dt$end)
+
+  use_stream_cpg <- (exists("opt") && isTRUE(opt$low_memory)) ||
+    (exists("MS_SPLIT_MODE") && isTRUE(MS_SPLIT_MODE))
+  if (use_stream_cpg) {
+    cpg_source <- meth_list
+    cpg_scales <- NULL
+    cpg_keep <- NULL
+    cpg_drop <- NULL
+    if (exists("MS_SPLIT_MODE") && isTRUE(MS_SPLIT_MODE) &&
+        exists("MS_SPLIT_MANIFEST") && !is.null(MS_SPLIT_MANIFEST)) {
+      cpg_source <- MS_SPLIT_MANIFEST
+      cpg_scales <- if (exists("MS_SCALE_FACTORS")) MS_SCALE_FACTORS else NULL
+      cpg_keep <- if (exists("MS_KEEP_CHROMS")) MS_KEEP_CHROMS else NULL
+      cpg_drop <- if (exists("MS_DROP_CHROMS")) MS_DROP_CHROMS else NULL
+    }
+    cpgs_filtered <- low_memory_cpgs_in_dmrs(
+      cpg_source, dmr_dt, sample_groups,
+      scale_factors = cpg_scales,
+      keep_chroms = cpg_keep,
+      drop_chroms = cpg_drop
+    )
+    if (is.null(cpgs_filtered) || nrow(cpgs_filtered) < 1L) {
+      log_msg("[WARN] No CpGs found within DMR regions!")
+      return(NULL)
+    }
+    log_msg(paste("  CpGs within DMRs:", format(nrow(cpgs_filtered), big.mark = ",")))
+  } else {
   for (i in seq_along(meth_list)) {
     if (i %% 20 == 0 || i == length(meth_list)) {
       log_msg(paste("  Processing sample", i, "/", n_samples))
@@ -1954,6 +2066,7 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector,
   # Free memory
   rm(all_cpgs, all_cpg_data, cpg_in_dmr_list)
   gc()
+  }
 
   # Step 3: Calculate per-CpG statistics
   log_msg("")
@@ -3859,6 +3972,10 @@ option_list <- list(
     type = "integer", default = 8,
     help = "Number of cores"
   ),
+  make_option(c("--low_memory"),
+    action = "store_true", default = FALSE,
+    help = "One chromosome at a time, for a machine under about 100 GB, including a laptop. Same DMR test. Longer run. Uses 2 cores unless --cores is set [default: %default]"
+  ),
   make_option(c("--min_coverage"),
     type = "integer", default = 10,
     help = "Minimum number of covered bases required inside a window [default: %default]"
@@ -4340,6 +4457,7 @@ if (opt$cv_repeats > 0) {
 }
 
 if (is.null(opt$reproducible)) opt$reproducible <- FALSE
+if (is.null(opt$low_memory)) opt$low_memory <- FALSE
 
 # ================================================================================
 # SLURM ENVIRONMENT DETECTION AND CORE ALLOCATION
@@ -4358,6 +4476,17 @@ if (Sys.getenv("SLURM_CPUS_PER_TASK") != "") {
   if (opt$cores > slurm_cores) {
     log_msg(paste("[SLURM] Reducing --cores from", opt$cores, "to", slurm_cores, "to match SLURM allocation"))
     opt$cores <- slurm_cores
+  }
+}
+
+# A low-memory run keeps the parallel workers off the CpG object.
+# Two cores is the default unless the command already set --cores.
+if (isTRUE(opt$low_memory)) {
+  log_msg("[LOWMEM] One chromosome at a time. The DMR test is unchanged and the run takes longer.")
+  user_set_cores <- any(grepl("^--cores($|=)", cli_args))
+  if (!isTRUE(opt$reproducible) && !user_set_cores && opt$cores > 2L) {
+    log_msg("[LOWMEM] Using 2 cores. Pass --cores to use more.")
+    opt$cores <- 2L
   }
 }
 
@@ -4390,10 +4519,15 @@ if (opt$reproducible) {
     add = TRUE
   )
 
-  Sys.setenv(OMP_NUM_THREADS = opt$cores)
+  # Keep OpenMP at 1 inside each PSOCK worker. Setting this to opt$cores
+  # lets every worker spawn that many threads and stalls forests on the node.
+  Sys.setenv(OMP_NUM_THREADS = 1)
+  Sys.setenv(OPENBLAS_NUM_THREADS = 1)
+  Sys.setenv(MKL_NUM_THREADS = 1)
   options(mc.cores = opt$cores)
   set.seed(123)
   log_msg("   * Parallel backend registered with doParallel")
+  log_msg("   * OpenMP threads limited to 1 per process (avoids nested oversubscription)")
   log_msg("   * Note: Results may vary slightly due to parallel execution order")
 
   # RAM usage warning for high core counts
@@ -5018,14 +5152,14 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
           svm_ctrl <- trainControl(
             method = "cv", number = fold_n,
             classProbs = TRUE, summaryFunction = twoClassSummary,
-            savePredictions = "final", allowParallel = !opt$reproducible, verboseIter = FALSE
+            savePredictions = "final", allowParallel = FALSE, verboseIter = FALSE
           )
           svm_metric <- "ROC"
         } else {
           svm_ctrl <- trainControl(
             method = "cv", number = fold_n,
             classProbs = TRUE, summaryFunction = multiClassSummary,
-            savePredictions = "final", allowParallel = !opt$reproducible, verboseIter = FALSE
+            savePredictions = "final", allowParallel = FALSE, verboseIter = FALSE
           )
           svm_metric <- "Accuracy"
         }
@@ -5036,7 +5170,7 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
         xgb_ctrl <- trainControl(
           method = "cv", number = fold_n,
           classProbs = TRUE, summaryFunction = multiClassSummary,
-          savePredictions = "final", allowParallel = !opt$reproducible,
+          savePredictions = "final", allowParallel = FALSE,
           verboseIter = FALSE
         )
         xgb_grid <- expand.grid(
@@ -5047,7 +5181,7 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
         model_fit <- train_quietly(label ~ .,
           data = train_data, method = model_specs[[model_name]],
           trControl = xgb_ctrl, tuneGrid = xgb_grid,
-          metric = "Accuracy", verbose = 0
+          metric = "Accuracy", verbose = 0, nthread = 1
         )
       } else if (model_name == "nb") {
         if (isTRUE(opt$reproducible)) set.seed(7)
@@ -5066,7 +5200,7 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
         nnet_grid <- expand.grid(size = c(3, 5), decay = c(0, 0.1))
         nnet_ctrl <- trainControl(
           method = "cv", number = fold_n,
-          classProbs = TRUE, allowParallel = !opt$reproducible,
+          classProbs = TRUE, allowParallel = FALSE,
           verboseIter = FALSE
         )
         model_fit <- train_quietly(label ~ .,
@@ -5099,7 +5233,8 @@ perform_model_training <- function(model_name, train_data, ctrl, model_specs, tu
         model_fit <- train_quietly(label ~ .,
           data = train_data, method = "ranger",
           trControl = ctrl, tuneGrid = ranger_grid,
-          metric = "Accuracy", verbose = FALSE, importance = "impurity"
+          metric = "Accuracy", verbose = FALSE, importance = "impurity",
+          num.threads = 1
         )
       } else if (model_name %in% c("knn", "lda")) {
         model_fit <- train_quietly(label ~ .,
@@ -5243,7 +5378,7 @@ perform_cross_validation <- function(ml_data_subset, model_name, model_specs,
                     number = cv_fold_count(train_data_outer$label),
                     classProbs = TRUE,
                     savePredictions = "none",
-                    allowParallel = !opt$reproducible,
+                    allowParallel = FALSE,
                     verboseIter = FALSE
                   )
 
@@ -9966,6 +10101,277 @@ clean_old_regioncounts_cache <- function(cache_dir, max_age_days = 30) {
   }
 }
 
+# Keep one chromosome of CpG rows. The median coverage was already taken on
+# the whole genome, so this subset does not change the normalised counts.
+subset_meth_to_chr <- function(meth, chr) {
+  chr <- as.character(chr)
+  pieces <- vector("list", length(meth))
+  for (i in seq_along(meth)) {
+    obj <- meth[[i]]
+    df <- as(obj, "data.frame")
+    keep <- as.character(df$chr) == chr
+    df <- df[keep, , drop = FALSE]
+    rownames(df) <- NULL
+    pieces[[i]] <- methods::new(
+      "methylRaw",
+      df,
+      sample.id = obj@sample.id,
+      assembly = obj@assembly,
+      context = obj@context,
+      resolution = obj@resolution
+    )
+  }
+  if (!is.null(names(meth))) names(pieces) <- names(meth)
+  methods::new("methylRawList", pieces, treatment = as.numeric(meth@treatment))
+}
+
+# Stack per-chromosome window counts back into one methylRawList.
+# Row order follows the original window file, which is the order a single
+# regionCounts() call uses, so the later q-values match that call.
+combine_region_counts <- function(per_chr, gr) {
+  n_samples <- length(per_chr[[1]])
+  gr_key <- paste(as.character(seqnames(gr)), start(gr), end(gr), sep = "|")
+  combined <- vector("list", n_samples)
+  for (i in seq_len(n_samples)) {
+    parts <- lapply(per_chr, function(rc) {
+      df <- as(rc[[i]], "data.frame")
+      if (nrow(df) < 1L) return(df)
+      df$chr <- as.character(df$chr)
+      df$strand <- as.character(df$strand)
+      df
+    })
+    df <- do.call(rbind, parts)
+    rownames(df) <- NULL
+    if (nrow(df) > 0L) {
+      row_key <- paste(df$chr, df$start, df$end, sep = "|")
+      idx <- match(row_key, gr_key)
+      if (!anyNA(idx)) df <- df[order(idx), , drop = FALSE]
+    }
+    template <- per_chr[[1]][[i]]
+    combined[[i]] <- methods::new(
+      "methylRaw",
+      df,
+      sample.id = template@sample.id,
+      assembly = template@assembly,
+      context = template@context,
+      resolution = template@resolution
+    )
+  }
+  if (!is.null(names(per_chr[[1]]))) names(combined) <- names(per_chr[[1]])
+  methods::new("methylRawList", combined, treatment = as.numeric(per_chr[[1]]@treatment))
+}
+
+# Exact methylKit median scaling, one sample at a time, so the unnormalised
+# copy is never held beside the normalised one.
+normalize_coverage_inplace <- function(meth) {
+  # Match methylKit::normalizeCoverage(method = "median"):
+  # scale each sample so its coverage median equals max(sample medians).
+  n <- length(meth)
+  meds <- vapply(seq_len(n), function(i) {
+    cov <- as.numeric(getData(meth[[i]])$coverage)
+    if (length(cov) < 1L) return(NA_real_)
+    as.numeric(stats::median(cov, na.rm = TRUE))
+  }, numeric(1))
+  target <- max(meds, na.rm = TRUE)
+  if (!is.finite(target) || target <= 0) {
+    log_msg("[WARN] Could not compute a global coverage target. Leaving counts unchanged.")
+    return(meth)
+  }
+  for (i in seq_len(n)) {
+    if (!is.finite(meds[[i]]) || meds[[i]] <= 0) next
+    scale <- target / meds[[i]]
+    if (!is.finite(scale) || abs(scale - 1) < 1e-12) next
+    df <- getData(meth[[i]])
+    all_cov <- as.numeric(df$coverage)
+    fCs <- as.numeric(df$numCs) / all_cov
+    fTs <- as.numeric(df$numTs) / all_cov
+    fCs[!is.finite(fCs)] <- 0
+    fTs[!is.finite(fTs)] <- 0
+    df$coverage <- as.integer(round(all_cov * scale))
+    df$numCs <- as.integer(round(as.numeric(df$coverage) * fCs))
+    df$numTs <- as.integer(round(as.numeric(df$coverage) * fTs))
+    meth[[i]] <- methods::new(
+      "methylRaw",
+      df,
+      sample.id = meth[[i]]@sample.id,
+      assembly = meth[[i]]@assembly,
+      context = meth[[i]]@context,
+      resolution = meth[[i]]@resolution
+    )
+  }
+  meth
+}
+
+# Keep or drop chromosomes in place, one sample at a time.
+filter_meth_chromosomes_inplace <- function(meth, keep_chroms = NULL, drop_chroms = NULL) {
+  keep_chroms <- if (is.null(keep_chroms)) NULL else as.character(keep_chroms)
+  drop_chroms <- if (is.null(drop_chroms)) character(0) else as.character(drop_chroms)
+  for (i in seq_along(meth)) {
+    df <- getData(meth[[i]])
+    chr <- as.character(df$chr)
+    keep <- rep(TRUE, nrow(df))
+    if (!is.null(keep_chroms)) keep <- keep & (chr %in% keep_chroms)
+    if (length(drop_chroms) > 0L) keep <- keep & !(chr %in% drop_chroms)
+    if (!all(keep)) {
+      df <- df[keep, , drop = FALSE]
+      rownames(df) <- NULL
+      meth[[i]] <- methods::new(
+        "methylRaw",
+        df,
+        sample.id = meth[[i]]@sample.id,
+        assembly = meth[[i]]@assembly,
+        context = meth[[i]]@context,
+        resolution = meth[[i]]@resolution
+      )
+    }
+  }
+  meth
+}
+
+# Apply the same median scale and chromosome filter used for an in-memory object.
+scale_and_filter_sample_df <- function(sample_obj, scale_factor = 1, keep_chroms = NULL, drop_chroms = NULL) {
+  df <- getData(sample_obj)
+  if (!is.null(keep_chroms) || (length(drop_chroms) > 0L)) {
+    chr <- as.character(df$chr)
+    keep <- rep(TRUE, nrow(df))
+    if (!is.null(keep_chroms)) keep <- keep & (chr %in% as.character(keep_chroms))
+    if (length(drop_chroms) > 0L) keep <- keep & !(chr %in% as.character(drop_chroms))
+    df <- df[keep, , drop = FALSE]
+    rownames(df) <- NULL
+  }
+  if (is.finite(scale_factor) && abs(scale_factor - 1) >= 1e-12 && nrow(df) > 0L) {
+    all_cov <- as.numeric(df$coverage)
+    fCs <- as.numeric(df$numCs) / all_cov
+    fTs <- as.numeric(df$numTs) / all_cov
+    fCs[!is.finite(fCs)] <- 0
+    fTs[!is.finite(fTs)] <- 0
+    df$coverage <- as.integer(round(all_cov * scale_factor))
+    df$numCs <- as.integer(round(as.numeric(df$coverage) * fCs))
+    df$numTs <- as.integer(round(as.numeric(df$coverage) * fTs))
+  }
+  methods::new(
+    "methylRaw",
+    df,
+    sample.id = sample_obj@sample.id,
+    assembly = sample_obj@assembly,
+    context = sample_obj@context,
+    resolution = sample_obj@resolution
+  )
+}
+
+# Count windows one chromosome at a time. The united object and the
+# differential test still see every window, so the q-values stay global.
+regionCounts_low_memory <- function(meth, gr, min_coverage, cache_dir) {
+  chrs <- unique(as.character(seqnames(gr)))
+  log_msg(paste(
+    "[LOWMEM] Counting", length(gr), "windows across", length(chrs),
+    "chromosomes, one chromosome at a time"
+  ))
+  per_chr <- vector("list", length(chrs))
+  names(per_chr) <- chrs
+  for (i in seq_along(chrs)) {
+    chr <- chrs[[i]]
+    gr_chr <- gr[as.character(seqnames(gr)) == chr]
+    boot_msg(
+      format(Sys.time(), "%H:%M:%S"),
+      "  Low memory: chromosome ", i, " of ", length(chrs),
+      " (", chr, ", ", length(gr_chr), " windows)"
+    )
+    log_msg(paste(
+      "[LOWMEM] Chromosome", i, "of", length(chrs), ":", chr,
+      "with", length(gr_chr), "windows"
+    ))
+    meth_chr <- subset_meth_to_chr(meth, chr)
+    n_cpg <- sum(vapply(meth_chr, nrow, 0L))
+    if (n_cpg < 1L) {
+      log_msg(paste("[LOWMEM]", chr, "has windows but no CpGs. Those windows are left out."))
+      per_chr[[i]] <- meth_chr
+    } else {
+      per_chr[[i]] <- regionCounts_with_cache(
+        meth = meth_chr,
+        gr = gr_chr,
+        min_coverage = min_coverage,
+        cache_dir = cache_dir
+      )
+    }
+    rm(meth_chr, gr_chr)
+    invisible(gc(verbose = FALSE))
+  }
+  combine_region_counts(per_chr, gr)
+}
+
+# Keep the split manifest aligned with meth after a sample filter.
+subset_methylsense_split_keep <- function(manifest, scale_factors, keep) {
+  if (is.null(manifest)) {
+    return(list(manifest = NULL, scale_factors = scale_factors))
+  }
+  n <- length(manifest$sample_id)
+  if (is.logical(keep)) {
+    if (length(keep) != n) {
+      stop(
+        "subset_methylsense_split_keep: logical keep has length ", length(keep),
+        " but the manifest has ", n, " samples"
+      )
+    }
+  } else {
+    keep <- as.integer(keep)
+    if (length(keep) < 1L || any(is.na(keep)) || any(keep < 1L) || any(keep > n)) {
+      stop("subset_methylsense_split_keep: sample index is outside 1..", n)
+    }
+  }
+  manifest$sample_id <- manifest$sample_id[keep]
+  manifest$rel_path <- manifest$rel_path[keep]
+  manifest$treatment <- manifest$treatment[keep]
+  manifest$n_cpg <- manifest$n_cpg[keep]
+  manifest$coverage_median <- manifest$coverage_median[keep]
+  if (!is.null(scale_factors)) {
+    if (length(scale_factors) != n) {
+      stop(
+        "subset_methylsense_split_keep: scale factors have length ",
+        length(scale_factors), " but the manifest has ", n, " samples"
+      )
+    }
+    scale_factors <- scale_factors[keep]
+  }
+  list(manifest = manifest, scale_factors = scale_factors)
+}
+
+# Stream a split dataset: one sample .qs2 at a time into window counts.
+regionCounts_from_split <- function(manifest, scale_factors, gr, min_coverage,
+                                    keep_chroms = NULL, drop_chroms = NULL,
+                                    treatment = NULL) {
+  n <- length(manifest$sample_id)
+  log_msg(paste(
+    "[LOWMEM] Streaming regionCounts for", n, "samples across",
+    length(gr), "windows"
+  ))
+  if (is.null(treatment)) treatment <- as.numeric(manifest$treatment)
+  if (is.null(scale_factors) || length(scale_factors) != n) {
+    scale_factors <- rep(1, n)
+  }
+  pieces <- vector("list", n)
+  for (i in seq_len(n)) {
+    if (i %% 10L == 0L || i == n) {
+      log_msg(paste("  [LOWMEM] Counting sample", i, "/", n, ":", manifest$sample_id[[i]]))
+    }
+    sample_obj <- read_methylsense_sample(manifest, i)
+    sample_obj <- scale_and_filter_sample_df(
+      sample_obj,
+      scale_factor = scale_factors[[i]],
+      keep_chroms = keep_chroms,
+      drop_chroms = drop_chroms
+    )
+    one <- methods::new("methylRawList", list(sample_obj), treatment = as.numeric(treatment[[i]]))
+    rc_one <- methylKit::regionCounts(one, gr, cov.bases = min_coverage, strand.aware = TRUE)
+    pieces[[i]] <- rc_one[[1]]
+    rm(sample_obj, one, rc_one)
+    if (i %% 5L == 0L) invisible(gc(verbose = FALSE))
+  }
+  out <- methods::new("methylRawList", pieces, treatment = as.numeric(treatment))
+  names(out) <- as.character(manifest$sample_id)
+  out
+}
+
 # Main function: Enhanced regionCounts with caching
 regionCounts_with_cache <- function(meth, gr, min_coverage, cache_dir) {
   log_analysis_step("Starting regionCounts with caching system")
@@ -10144,7 +10550,8 @@ param_pattern <- paste0(
     "_nomethfilt"
   },
   if (!identical(opt$overdispersion, "none")) paste0("_od", opt$overdispersion) else "",
-  if (isTRUE(opt$no_leakage)) "_noleakcheck" else ""
+  if (isTRUE(opt$no_leakage)) "_noleakcheck" else "",
+  if (isTRUE(opt$low_memory)) "_lowmem" else ""
 )
 
 # Add the CpG filter used for these BED windows
@@ -10264,6 +10671,7 @@ if (!exists("logging_initialized") || !logging_initialized) {
     "",
     "COMPUTATIONAL SETTINGS:",
     paste("  Cores:", opt$cores),
+    paste("  Low memory:", isTRUE(opt$low_memory)),
     paste("  Reproducible mode:", opt$reproducible),
     paste("  Force ML rerun:", opt$force_ml),
     "",
@@ -10415,37 +10823,95 @@ console_run_start <<- Sys.time()
 console_status_set("loading methylation data")
 
 # ---------------------------
-# Load methylRawList - REVERTED TO USE NORMALIZED DATA CONSISTENTLY
+# Load methylation data (combined .qs2 or per-sample split folder)
 # ---------------------------
-log_msg(paste("[SYSTEM] Loading PROPER methylRawList from:", basename(opt$qs_file)))
-verbose_msg("Reading methylation object into memory...")
+MS_SPLIT_MODE <- is_methylsense_split_manifest(opt$qs_file)
+MS_SPLIT_MANIFEST <- NULL
+MS_SCALE_FACTORS <- NULL
+MS_KEEP_CHROMS <- NULL
+MS_DROP_CHROMS <- NULL
 
-.ms_qs_bytes <- tryCatch(file.info(opt$qs_file)$size, error = function(e) NA_real_)
-.ms_qs_label <- if (is.finite(.ms_qs_bytes)) {
-  if (.ms_qs_bytes >= 1e9) sprintf("%.1f GB", .ms_qs_bytes / 1e9)
-  else if (.ms_qs_bytes >= 1e6) sprintf("%.1f MB", .ms_qs_bytes / 1e6)
-  else sprintf("%.0f KB", .ms_qs_bytes / 1e3)
-} else {
-  "size unknown"
-}
-boot_msg(
-  format(Sys.time(), "%H:%M:%S"),
-  "  Loading methylation object ", basename(opt$qs_file),
-  " (", .ms_qs_label, "). Large files can take several minutes..."
-)
+log_msg(paste(
+  "[SYSTEM] Loading methylation from:",
+  if (MS_SPLIT_MODE) opt$qs_file else basename(opt$qs_file),
+  if (MS_SPLIT_MODE) "(per-sample split)" else "(combined object)"
+))
+verbose_msg("Reading methylation object...")
 
 start_load <- Sys.time()
-meth_qread <- read_methylsense_qs(opt$qs_file)
-boot_msg(
-  format(Sys.time(), "%H:%M:%S"),
-  "  Object loaded in ",
-  round(as.numeric(difftime(Sys.time(), start_load, units = "mins")), 1),
-  " min. Normalising coverage (median)..."
-)
-console_status_set("normalising coverage")
-verbose_msg("[NORMALIZING] Normalising coverage using median method...")
-meth <- normalizeCoverage(meth_qread, method = "median")
-verbose_msg("[TARGET] Methylation data normalised!")
+
+if (MS_SPLIT_MODE) {
+  MS_SPLIT_MANIFEST <- read_methylsense_manifest(opt$qs_file)
+  n_split <- length(MS_SPLIT_MANIFEST$sample_id)
+  log_msg(paste("[LOWMEM] Split dataset with", n_split, "per-sample .qs2 files"))
+  boot_msg(
+    format(Sys.time(), "%H:%M:%S"),
+    "  Streaming ", n_split, " samples from the split folder. Peak RAM stays near one sample."
+  )
+  # Build a shell methylRawList (zero CpG rows) that carries sample IDs and treatment.
+  shell_pieces <- vector("list", n_split)
+  for (i in seq_len(n_split)) {
+    sample_obj <- read_methylsense_sample(MS_SPLIT_MANIFEST, i)
+    empty <- getData(sample_obj)[0, , drop = FALSE]
+    shell_pieces[[i]] <- methods::new(
+      "methylRaw",
+      empty,
+      sample.id = sample_obj@sample.id,
+      assembly = sample_obj@assembly,
+      context = sample_obj@context,
+      resolution = sample_obj@resolution
+    )
+    rm(sample_obj, empty)
+    if (i %% 20L == 0L) invisible(gc(verbose = FALSE))
+  }
+  meth <- methods::new(
+    "methylRawList",
+    shell_pieces,
+    treatment = as.numeric(MS_SPLIT_MANIFEST$treatment)
+  )
+  names(meth) <- as.character(MS_SPLIT_MANIFEST$sample_id)
+  # Scale factors from the manifest (same formula as methylKit median normalize).
+  meds <- as.numeric(MS_SPLIT_MANIFEST$coverage_median)
+  target_med <- max(meds, na.rm = TRUE)
+  MS_SCALE_FACTORS <- ifelse(
+    is.finite(meds) & meds > 0 & is.finite(target_med) & target_med > 0,
+    target_med / meds,
+    1
+  )
+  rm(shell_pieces)
+  invisible(gc(verbose = FALSE))
+  log_msg("[LOWMEM] Sample shells ready. Raw CpGs stay on disk until counted.")
+} else {
+  .ms_qs_bytes <- tryCatch(file.info(opt$qs_file)$size, error = function(e) NA_real_)
+  .ms_qs_label <- if (is.finite(.ms_qs_bytes)) {
+    if (.ms_qs_bytes >= 1e9) sprintf("%.1f GB", .ms_qs_bytes / 1e9)
+    else if (.ms_qs_bytes >= 1e6) sprintf("%.1f MB", .ms_qs_bytes / 1e6)
+    else sprintf("%.0f KB", .ms_qs_bytes / 1e3)
+  } else {
+    "size unknown"
+  }
+  boot_msg(
+    format(Sys.time(), "%H:%M:%S"),
+    "  Loading methylation object ", basename(opt$qs_file),
+    " (", .ms_qs_label, "). Large files can take several minutes..."
+  )
+  meth <- read_methylsense_qs(opt$qs_file)
+  boot_msg(
+    format(Sys.time(), "%H:%M:%S"),
+    "  Object loaded in ",
+    round(as.numeric(difftime(Sys.time(), start_load, units = "mins")), 1),
+    " min. Normalising coverage in place (median)..."
+  )
+  console_status_set("normalising coverage")
+  verbose_msg("[NORMALIZING] Normalising coverage using median method (in place)...")
+  meth <- normalize_coverage_inplace(meth)
+  if (isTRUE(opt$low_memory)) {
+    log_msg("[LOWMEM] Coverage normalised in place (no second full copy)")
+  }
+  verbose_msg("[TARGET] Methylation data normalised!")
+  rm(.ms_qs_bytes, .ms_qs_label)
+}
+
 end_load <- Sys.time()
 boot_msg(
   format(Sys.time(), "%H:%M:%S"),
@@ -10453,7 +10919,6 @@ boot_msg(
   round(as.numeric(difftime(end_load, start_load, units = "mins")), 1),
   " min total."
 )
-rm(.ms_qs_bytes, .ms_qs_label)
 
 # ---------------------------
 # Load sample metadata for covariate adjustment (optional)
@@ -10489,13 +10954,23 @@ boot_msg(
   format(Sys.time(), "%H:%M:%S"),
   "  Reading chromosome names from ", length(meth), " samples..."
 )
-meth_scaffolds <- unique(unlist(lapply(meth, function(x) {
-  if (is(x, "methylRaw")) {
-    return(unique(as.character(x$chr)))
-  } else {
-    return(character(0))
+if (MS_SPLIT_MODE) {
+  meth_scaffolds <- character(0)
+  for (i in seq_along(MS_SPLIT_MANIFEST$sample_id)) {
+    sample_obj <- read_methylsense_sample(MS_SPLIT_MANIFEST, i)
+    meth_scaffolds <- union(meth_scaffolds, unique(as.character(getData(sample_obj)$chr)))
+    rm(sample_obj)
+    if (i %% 10L == 0L) invisible(gc(verbose = FALSE))
   }
-})))
+} else {
+  meth_scaffolds <- unique(unlist(lapply(meth, function(x) {
+    if (is(x, "methylRaw")) {
+      return(unique(as.character(x$chr)))
+    } else {
+      return(character(0))
+    }
+  })))
+}
 boot_msg(
   format(Sys.time(), "%H:%M:%S"),
   "  Found ", length(meth_scaffolds), " chromosomes."
@@ -10532,7 +11007,11 @@ if (length(meth) > 0) {
 }
 
 # Filter samples with enough CpGs
-sample_sizes <- sapply(meth, nrow)
+sample_sizes <- if (MS_SPLIT_MODE) {
+  as.integer(MS_SPLIT_MANIFEST$n_cpg)
+} else {
+  sapply(meth, nrow)
+}
 verbose_msg(paste("Sample sizes range:", min(sample_sizes), "to", max(sample_sizes), "CpGs"))
 
 valid_samples <- which(sample_sizes >= opt$min_cpg)
@@ -10558,49 +11037,52 @@ if (length(valid_samples) < length(meth)) {
   meth_new <- new("methylRawList", filtered_data)
   meth_new@treatment <- as.integer(filtered_treatment)
   meth <- meth_new
+  if (MS_SPLIT_MODE) {
+    kept_split <- subset_methylsense_split_keep(
+      MS_SPLIT_MANIFEST, MS_SCALE_FACTORS, valid_samples
+    )
+    MS_SPLIT_MANIFEST <- kept_split$manifest
+    MS_SCALE_FACTORS <- kept_split$scale_factors
+  }
+  rm(filtered_data, meth_new)
+  invisible(gc(verbose = FALSE))
 }
 log_msg(paste("[OK] Using", length(meth), "samples for analysis (min CpG threshold:", format(opt$min_cpg, big.mark = ","), ")"))
 
-# Filter chromosomes if requested
-if (!is.null(opt$filter_standard_chroms) && opt$filter_standard_chroms) {
+# Chromosome filters (combined into one in-place pass for combined objects)
+do_std <- isTRUE(opt$filter_standard_chroms)
+do_sex <- isTRUE(opt$exclude_sex_chroms)
+standard_chroms <- c(
+  as.character(1:99),
+  "Z", "W", "z", "w",
+  "X", "Y", "x", "y"
+)
+sex_chroms <- c("X", "Y", "Z", "W", "x", "y", "z", "w")
+
+if (do_std) {
   log_msg("[DNA] Filtering to standard chromosomes (numeric + sex chromosomes)")
-
-  # Universal filter: 1-2 digit numbers + single letter sex chromosomes
-  # Matches: 1-99, Z, W, X, Y (and lowercase variants)
-  valid_chroms <- c(
-    as.character(1:99), # Covers all vertebrates (max ~50 chromosomes typically)
-    "Z", "W", "z", "w", # Birds
-    "X", "Y", "x", "y" # Mammals
-  )
-
-  meth_filtered <- lapply(meth, function(sample_data) {
-    sample_data[sample_data$chr %in% valid_chroms, ]
-  })
-
-  # Recreate methylRawList
-  meth_new <- new("methylRawList", meth_filtered)
-  meth_new@treatment <- getTreatment(meth)
-  meth <- meth_new
-
-  log_msg(paste("[OK] Retained standard chromosomes only (numeric 1-99 + sex chromosomes)"))
+  MS_KEEP_CHROMS <- standard_chroms
+}
+if (do_sex) {
+  log_msg("[SAFETY] Excluding sex chromosomes (X, Y, Z, W) from analysis")
+  MS_DROP_CHROMS <- sex_chroms
+  if (!is.null(MS_KEEP_CHROMS)) {
+    MS_KEEP_CHROMS <- setdiff(MS_KEEP_CHROMS, sex_chroms)
+  }
 }
 
-# Exclude sex chromosomes if requested (safety feature)
-if (!is.null(opt$exclude_sex_chroms) && opt$exclude_sex_chroms) {
-  log_msg("[SAFETY] Excluding sex chromosomes (X, Y, Z, W) from analysis")
-
-  sex_chroms <- c("X", "Y", "Z", "W", "x", "y", "z", "w")
-
-  meth_filtered <- lapply(meth, function(sample_data) {
-    sample_data[!(sample_data$chr %in% sex_chroms), ]
-  })
-
-  # Recreate methylRawList
-  meth_new <- new("methylRawList", meth_filtered)
-  meth_new@treatment <- getTreatment(meth)
-  meth <- meth_new
-
-  log_msg(paste("[OK] Sex chromosomes excluded from marker discovery"))
+if (!MS_SPLIT_MODE && (do_std || do_sex)) {
+  meth <- filter_meth_chromosomes_inplace(
+    meth,
+    keep_chroms = MS_KEEP_CHROMS,
+    drop_chroms = MS_DROP_CHROMS
+  )
+  invisible(gc(verbose = FALSE))
+  if (do_std) log_msg("[OK] Retained standard chromosomes only (numeric 1-99 + sex chromosomes)")
+  if (do_sex) log_msg("[OK] Sex chromosomes excluded from marker discovery")
+} else if (MS_SPLIT_MODE && (do_std || do_sex)) {
+  if (do_std) log_msg("[OK] Standard chromosome filter will be applied while streaming each sample")
+  if (do_sex) log_msg("[OK] Sex chromosome exclusion will be applied while streaming each sample")
 }
 
 # =========================================================================
@@ -10710,6 +11192,13 @@ if (length(small_groups) > 0) {
   meth_new <- new("methylRawList", meth_filtered)
   meth_new@treatment <- as.integer(treatment_info) - 1L
   meth <- meth_new
+  if (exists("MS_SPLIT_MODE") && isTRUE(MS_SPLIT_MODE)) {
+    kept_split <- subset_methylsense_split_keep(
+      MS_SPLIT_MANIFEST, MS_SCALE_FACTORS, samples_to_keep
+    )
+    MS_SPLIT_MANIFEST <- kept_split$manifest
+    MS_SCALE_FACTORS <- kept_split$scale_factors
+  }
 
   # Update treatment_processed to match filtered data
   treatment_processed$labels <- treatment_info
@@ -11675,13 +12164,17 @@ for (region_idx in seq_along(region_data)) {
 
         # Check scaffold overlap
         verbose_msg("Checking scaffold overlap...")
-        meth_scaffolds <- unique(unlist(lapply(meth, function(x) {
-          if (is(x, "methylRaw")) {
-            return(unique(as.character(x$chr)))
-          } else {
-            return(character(0))
-          }
-        })))
+        if (exists("DETECTED_CHROMOSOMES") && length(DETECTED_CHROMOSOMES) > 0L) {
+          meth_scaffolds <- DETECTED_CHROMOSOMES
+        } else {
+          meth_scaffolds <- unique(unlist(lapply(meth, function(x) {
+            if (is(x, "methylRaw")) {
+              return(unique(as.character(x$chr)))
+            } else {
+              return(character(0))
+            }
+          })))
+        }
         bed_scaffolds <- unique(as.character(seqnames(gr)))
         common_scaffolds <- intersect(bed_scaffolds, meth_scaffolds)
 
@@ -11724,12 +12217,31 @@ for (region_idx in seq_along(region_data)) {
         # Use cached regionCounts - this will save/load automatically
         verbose_msg("Calculating region counts with coverage filtering (cached)...")
         rc <- console_busy(
-          regionCounts_with_cache(
-            meth = meth,
-            gr = gr,
-            min_coverage = opt$min_coverage,
-            cache_dir = regioncounts_cache_dir
-          ),
+          if (isTRUE(MS_SPLIT_MODE)) {
+            regionCounts_from_split(
+              manifest = MS_SPLIT_MANIFEST,
+              scale_factors = MS_SCALE_FACTORS,
+              gr = gr,
+              min_coverage = opt$min_coverage,
+              keep_chroms = MS_KEEP_CHROMS,
+              drop_chroms = MS_DROP_CHROMS,
+              treatment = getTreatment(meth)
+            )
+          } else if (isTRUE(opt$low_memory)) {
+            regionCounts_low_memory(
+              meth = meth,
+              gr = gr,
+              min_coverage = opt$min_coverage,
+              cache_dir = regioncounts_cache_dir
+            )
+          } else {
+            regionCounts_with_cache(
+              meth = meth,
+              gr = gr,
+              min_coverage = opt$min_coverage,
+              cache_dir = regioncounts_cache_dir
+            )
+          },
           status = paste("counting CpGs in", console_window_note(reg_label), "windows")
         )
 
@@ -13154,7 +13666,7 @@ for (region_idx in seq_along(region_data)) {
             repeats = 3,
             verboseIter = FALSE,
             classProbs = TRUE,
-            allowParallel = TRUE
+            allowParallel = FALSE
           )
         }
         metric <- "Accuracy"
@@ -13215,7 +13727,7 @@ for (region_idx in seq_along(region_data)) {
                   svm_ctrl <- trainControl(
                     method = "cv", number = train_cv_folds,
                     classProbs = TRUE, summaryFunction = twoClassSummary,
-                    savePredictions = "final", allowParallel = !opt$reproducible,
+                    savePredictions = "final", allowParallel = FALSE,
                     verboseIter = FALSE # CRITICAL: Suppress verbose output
                   )
                   svm_metric <- "ROC"
@@ -13223,7 +13735,7 @@ for (region_idx in seq_along(region_data)) {
                   svm_ctrl <- trainControl(
                     method = "cv", number = train_cv_folds,
                     classProbs = TRUE, summaryFunction = multiClassSummary,
-                    savePredictions = "final", allowParallel = !opt$reproducible,
+                    savePredictions = "final", allowParallel = FALSE,
                     verboseIter = FALSE # CRITICAL: Suppress verbose output
                   )
                   svm_metric <- "Accuracy"
@@ -13237,7 +13749,7 @@ for (region_idx in seq_along(region_data)) {
                 xgb_ctrl <- trainControl(
                   method = "cv", number = train_cv_folds,
                   classProbs = TRUE, summaryFunction = multiClassSummary,
-                  savePredictions = "final", allowParallel = !opt$reproducible,
+                  savePredictions = "final", allowParallel = FALSE,
                   verboseIter = FALSE # CRITICAL
                 )
 
@@ -13252,7 +13764,7 @@ for (region_idx in seq_along(region_data)) {
                   data = train_data,
                   method = model_specs[[model_name]],
                   trControl = xgb_ctrl, tuneGrid = xgb_grid,
-                  metric = "Accuracy", verbose = 0 # CRITICAL: verbose = 0
+                  metric = "Accuracy", verbose = 0, nthread = 1
                 )
               } else if (model_name == "nb") {
                 # Naive Bayes
@@ -13282,7 +13794,7 @@ for (region_idx in seq_along(region_data)) {
                   method = "cv",
                   number = train_cv_folds,
                   classProbs = TRUE,
-                  allowParallel = !opt$reproducible,
+                  allowParallel = FALSE,
                   verboseIter = FALSE
                 )
 
@@ -13320,7 +13832,8 @@ for (region_idx in seq_along(region_data)) {
                   data = train_data,
                   method = "ranger", trControl = ctrl,
                   tuneGrid = ranger_grid, metric = "Accuracy",
-                  verbose = FALSE, importance = "impurity"
+                  verbose = FALSE, importance = "impurity",
+                  num.threads = 1
                 )
               } else if (model_name == "glmnet") {
                 # Glmnet
@@ -13335,7 +13848,7 @@ for (region_idx in seq_along(region_data)) {
                     method = "repeatedcv", number = train_cv_folds, repeats = 3,
                     classProbs = TRUE, summaryFunction = defaultSummary,
                     savePredictions = "none", seeds = seeds,
-                    allowParallel = !opt$reproducible, verboseIter = FALSE # CRITICAL
+                    allowParallel = FALSE, verboseIter = FALSE # CRITICAL
                   )
 
                   set.seed(123)
@@ -13345,13 +13858,13 @@ for (region_idx in seq_along(region_data)) {
                     method = "glmnet", trControl = ctrl_reproducible,
                     preProcess = c("center", "scale"),
                     metric = "Accuracy", tuneLength = 10,
-                    verbose = FALSE, allowParallel = !opt$reproducible
+                    verbose = FALSE, allowParallel = FALSE
                   )
                 } else {
                   set.seed(123)
                   ctrl_fast <- trainControl(
                     method = "repeatedcv", number = train_cv_folds, repeats = 3,
-                    classProbs = TRUE, allowParallel = TRUE,
+                    classProbs = TRUE, allowParallel = FALSE,
                     verboseIter = FALSE # CRITICAL
                   )
 

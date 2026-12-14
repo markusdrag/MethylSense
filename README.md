@@ -12,7 +12,7 @@
 [![R](https://img.shields.io/badge/R-%3E%3D4.0-blue.svg)](https://www.r-project.org/)
 [![Version](https://img.shields.io/badge/version-6.4.5-brightgreen.svg)](https://github.com/markusdrag/MethylSense)
 
-[Quick start](#quick-start) · [Example figures](#example-figures) · [Options](#command-line-reference) · [Citation](#citation)
+[Quick start](#quick-start) · [Step 2b: Low-memory mode](#step-2b-low-memory-mode-on-laptops-and-workstations) · [Example figures](#example-figures) · [Options](#command-line-reference) · [Citation](#citation)
 
 </div>
 
@@ -37,6 +37,21 @@ For questions or comments, you are welcome to drop me an email at markus.drag@su
 
 <img src="logos/methylsense_workflow_simple.svg" alt="MethylSense workflow" style="max-width: 700px; width: 100%; height: auto;">
 
+<div style="border: 1px solid #c8d6e5; border-left: 6px solid #1b6ca8; border-radius: 8px; padding: 16px 18px; margin: 20px 0; background: #f7fbff;">
+
+<strong>NEW in analysis 6.3.10 — low-memory mode</strong>
+
+<p style="margin: 10px 0 8px 0;">Heavy Nanopore methylation sequencing runs no longer need a ~100 GB node.</p>
+
+<ul style="margin: 0 0 8px 1.2em; padding: 0;">
+<li><strong>64 GB RAM and up</strong> (workstations, fat laptops): keep one combined <code>.qs2</code> and run analysis with <code>--low_memory TRUE</code>. Peak RAM in benchmarking was about 41–47 GB.</li>
+<li><strong>About 16 GB RAM</strong> (typical laptops, small Slurm jobs): convert with <code>--split_existing</code>, then pass the split folder to analysis with <code>--low_memory TRUE</code> so samples stream one at a time. Same DMR test and models.</li>
+</ul>
+
+</div>
+
+Worked example with copy-paste commands: [Step 2b: Low-memory mode on laptops and workstations](#step-2b-low-memory-mode-on-laptops-and-workstations) in the Quick start.
+
 ---
 
 ## Contents
@@ -44,7 +59,7 @@ For questions or comments, you are welcome to drop me an email at markus.drag@su
 1. [Before you start](#before-you-start)
 2. [Installation](#installation)
 3. [Sample sheet](#sample-sheet)
-4. [Quick start](#quick-start)
+4. [Quick start](#quick-start) (includes [Step 2a](#step-2a-find-dmrs-train-models-and-check-for-data-leakage) and [Step 2b: low-memory mode](#step-2b-low-memory-mode-on-laptops-and-workstations))
 5. [Example figures](#example-figures)
 6. [Output folders](#output-folders)
 7. [Command-line reference](#command-line-reference)
@@ -174,9 +189,11 @@ Rscript MethylSense_load_data.R \
 
 **What happens here:** Each sample's bedMethyl file is read straight from `modkit pileup`, filtered to a single modification code (5mC by default) and minimum read depth, and packed into one compressed methylKit object (`*_methylRaw.qs2`). Before finishing, the script reads that `.qs2` file back and compares it site by site against the original bedMethyl files, checking that methylated and unmethylated columns were not swapped and that read counts add up. Every sample gets a `PASS`, `WARN` or `FAIL` in `*_load_QC_report.txt` so bad inputs get caught before you spend an hour training models on nonsense. The bundled example files are written so this step finishes with `PASS` on every sample.
 
-Put in the name of your own `.qs2` file, and the name of your own model directory.
+**One `.qs2` versus a split folder.** The default is one combined `*_methylRaw.qs2`, which is convenient on an HPC node with plenty of RAM. Add `--split_qs2` when you plan to analyse on a laptop or a Slurm job with about 16 GB RAM. That writes a folder of one small `.qs2` per sample plus `manifest.rds`, so analysis can stream one sample at a time instead of unpacking the whole cohort. You can also convert an existing combined file later with `--split_existing path/to/file.qs2`. Pass either the combined file or the split folder (or its `manifest.rds`) to analysis `--qs_file`, and use `--low_memory` on those runs. The DMR test and the saved models are the same either way. See [Step 2b: Low-memory mode on laptops and workstations](#step-2b-low-memory-mode-on-laptops-and-workstations) for copy-paste examples.
 
-### Step 2: Find DMRs, train models and check for data leakage
+Put in the name of your own `.qs2` file or split folder, and the name of your own model directory.
+
+### Step 2a: Find DMRs, train models and check for data leakage
 
 ```bash
 Rscript MethylSense_analysis.R \
@@ -209,6 +226,58 @@ When it finishes, results live in a folder named after your settings, such as `.
 > - **Colours and styling:** Override group colours with `--group_colors '#1B5E20,#006064,#4A148C'` (in the same order as `--group_names`), and switch the R figure layout with `--plot_style` (`nature` is the default, or pick `clean`, `prism`, `bmj` or `minimal`). `--plot_engine auto` redraws the main figures in Python when matplotlib, numpy, pandas and scipy are available, and keeps the R figures otherwise. `--plot_engine r` stays in ggplot.
 > - **Speeding up exploration:** Drop `--no_leakage` and `--cpg_report` while experimenting with window sizes or cutoffs, then turn them back on for your final publication run.
 > - **Searching wider:** On real cohorts, a broader `--marker_range` (such as `2:50`) and several window sizes (`--region_dir ./windows`) are well worth testing.
+> - **RAM:** On real Nanopore cohorts, add `--low_memory TRUE`. On about 16 GB machines, use a split `.qs2` folder as well ([Step 2b](#step-2b-low-memory-mode-on-laptops-and-workstations)).
+
+### Step 2b: Low-memory mode on laptops and workstations
+
+Heavy Nanopore methylation sequencing runs used to push toward ~100 GB RAM. Analysis **6.3.10** changes that.
+
+**64 GB RAM and up** (workstation or fat laptop): keep the combined `.qs2` and turn on low-memory mode.
+
+```bash
+Rscript MethylSense_analysis.R \
+  --qs_file ./preprocessed/*_methylRaw.qs2 \
+  --output_dir ./training_lowmem \
+  --window_file ./example_data/windows/windows_5kb.bed \
+  --group_names Control,Suspected,Infected \
+  --positive_class Infected \
+  --reference_class Control \
+  --models lda,svm,rf \
+  --marker_range 4:10 \
+  --low_memory TRUE
+```
+
+Peak RAM in benchmarking on a large cohort was about 41–47 GB with this flag. The DMR test and the saved models match a normal run.
+
+**About 16 GB RAM** (typical laptop or small Slurm job): split the cohort once, then stream samples during analysis.
+
+```bash
+# Once: convert an existing combined object
+Rscript MethylSense_load_data.R \
+  --split_existing ./preprocessed/YYYYMMDD_Species_nNN_methylRaw.qs2
+
+# Or build split from bedMethyl files
+Rscript MethylSense_load_data.R \
+  --species Gallus_gallus \
+  --sample_sheet ./example_data/sample_metadata_30.csv \
+  --bed_dir ./example_data \
+  --output_dir ./preprocessed \
+  --split_qs2
+
+# Analyse the split folder (pass the folder, not a single .qs2 file)
+Rscript MethylSense_analysis.R \
+  --qs_file ./preprocessed/*_methylRaw_split \
+  --output_dir ./training_split \
+  --window_file ./example_data/windows/windows_5kb.bed \
+  --group_names Control,Suspected,Infected \
+  --positive_class Infected \
+  --reference_class Control \
+  --models lda,svm,rf \
+  --marker_range 4:10 \
+  --low_memory TRUE
+```
+
+`--split_existing` writes a sibling folder with one small `.qs2` per sample plus `manifest.rds`. Pass that folder (or its `manifest.rds`) to `--qs_file`. See also `--split_qs2` and `--low_memory` in the [command-line reference](#command-line-reference).
 
 ### Step 3: Put the winning model under the microscope
 
@@ -523,6 +592,8 @@ Every script prints its complete list of flags with `--help`. The tables below a
 | `--keep_first` | off | Treat repeated sites as version 6.0.3 did, keeping the first row. Also writes the nonD files. |
 | `--force_convert` | off | Ignored since 6.1.0. Accepted so older job scripts still run. |
 | `--no_parallel` | off | Disable parallel processing |
+| `--split_qs2` | off | Write one small `.qs2` per sample plus `manifest.rds` instead of one combined file. Use this for about 16 GB RAM (laptops or small Slurm jobs), then pass that folder to analysis `--qs_file` with `--low_memory`. Keep the single `.qs2` as the default on HPC when RAM is plentiful. |
+| `--split_existing` | | Convert an existing combined `.qs2` into a per-sample folder without re-reading bedMethyl files. |
 
 Example with sample-level MAPQ filtering:
 
@@ -612,6 +683,7 @@ Coverage is `numCs + numTs`. This equals column 10 unless column 14 holds other 
 | `--exclude_sex_chroms` | off | Leave out X, Y, Z and W |
 | `--filter_standard_chroms` | off | Keep chromosomes 1 to 99 and the sex chromosomes |
 | `--min_samples_per_region` | 1.0 | Minimum share of samples covering a window |
+| `--low_memory` | off | Lower peak RAM: coverage is normalised in place, chromosomes are filtered in one pass, and window counting / CpG reports stay lean. Same DMR test. Aimed at about 64 GB RAM and up with a combined `.qs2` (benchmark peak about 41–47 GB). For about 16 GB RAM, also use a split dataset (`--split_qs2` or `--split_existing`) and pass that folder to `--qs_file`. |
 
 **Figures**
 
