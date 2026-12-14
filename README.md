@@ -37,15 +37,15 @@ For questions or comments, you are welcome to drop me an email at markus.drag@su
 
 <img src="logos/methylsense_workflow_simple.svg" alt="MethylSense workflow" style="max-width: 700px; width: 100%; height: auto;">
 
-<div style="border: 1px solid #c8d6e5; border-left: 6px solid #1b6ca8; border-radius: 8px; padding: 16px 18px; margin: 20px 0; background: #f7fbff;">
+<div style="border: 1px solid #1b6ca8; border-left: 6px solid #1b6ca8; border-radius: 8px; padding: 16px 18px; margin: 20px 0; background: #f7fbff; color: #1a2332;">
 
-<strong>NEW in analysis 6.3.10 — low-memory mode</strong>
+<strong style="color: #1a2332;">NEW in analysis 6.3.10 — low-memory mode</strong>
 
-<p style="margin: 10px 0 8px 0;">Heavy Nanopore methylation sequencing runs no longer need a ~100 GB node.</p>
+<p style="margin: 10px 0 8px 0; color: #1a2332;">Heavy Nanopore methylation sequencing runs no longer need a ~100 GB node.</p>
 
-<ul style="margin: 0 0 8px 1.2em; padding: 0;">
-<li><strong>64 GB RAM and up</strong> (workstations, fat laptops): keep one combined <code>.qs2</code> and run analysis with <code>--low_memory TRUE</code>. Peak RAM in benchmarking was about 41–47 GB.</li>
-<li><strong>About 16 GB RAM</strong> (typical laptops, small Slurm jobs): convert with <code>--split_existing</code>, then pass the split folder to analysis with <code>--low_memory TRUE</code> so samples stream one at a time. Same DMR test and models.</li>
+<ul style="margin: 0 0 8px 1.2em; padding: 0; color: #1a2332;">
+<li style="color: #1a2332;"><strong style="color: #1a2332;">64 GB RAM and up</strong> (workstations, fat laptops): keep one combined <code style="color: #1a2332; background: #e6eef6;">.qs2</code> and run analysis with <code style="color: #1a2332; background: #e6eef6;">--low_memory TRUE</code>. Peak RAM in benchmarking was about 41–47 GB.</li>
+<li style="color: #1a2332;"><strong style="color: #1a2332;">About 16 GB RAM</strong> (typical laptops, small Slurm jobs): convert with <code style="color: #1a2332; background: #e6eef6;">--split_existing</code>, then pass the split folder to analysis with <code style="color: #1a2332; background: #e6eef6;">--low_memory TRUE</code> so samples stream one at a time. Same DMR test and models.</li>
 </ul>
 
 </div>
