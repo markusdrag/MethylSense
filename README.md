@@ -19,14 +19,15 @@
 ---
 
 > [!NOTE]
-> **NEW in analysis 6.3.10 — low-memory mode**
+> **Low-memory runs, plot styles and palettes**
 >
-> Heavy Nanopore methylation sequencing runs no longer need a ~100 GB node.
+> A heavy Nanopore methylation sequencing run can stay on a workstation or a laptop. The DMR test and the models match a normal run.
 >
 > - **64 GB RAM and up** (workstations, fat laptops): keep one combined `.qs2` and run analysis with `--low_memory TRUE`. Peak RAM in benchmarking was about 41–47 GB.
-> - **About 16 GB RAM** (typical laptops, small Slurm jobs): convert with `--split_existing`, then pass the split folder to analysis with `--low_memory TRUE` so samples stream one at a time. Same DMR test and models.
+> - **About 16 GB RAM** (typical laptops, small Slurm jobs): convert the combined `.qs2` with `--split_existing`, then pass the split folder to analysis with `--low_memory TRUE`. Samples are read one at a time.
+> - **Plot styles and palettes.** Set the plot style with `--plot_style`, for example nature, BMJ, prism or minimal, and the colour palette with `--palette`, for example methylsense, okabe-ito, viridis or nord. See each one in [Example figures](#example-figures).
 >
-> Worked example with copy-paste commands: [Step 2b: Low-memory mode on laptops and workstations](#step-2b-low-memory-mode-on-laptops-and-workstations) in the Quick start.
+> Copy-paste commands for the low-memory run: [Step 2b: Low-memory mode on laptops and workstations](#step-2b-low-memory-mode-on-laptops-and-workstations).
 
 ## What is MethylSense?
 
@@ -164,7 +165,7 @@ Numeric codes are great for computers and terrible for figures, so `--group_name
 | Pre-analytical QC | Numeric lab and handling variables. The reviewer tests these against your markers to check that your "disease signature" is not secretly just which freezer or sequencer a sample sat in. It also auto-detects columns whose names include words like `storage`, `hemolysis`, `concentration`, `extraction` or `quality`. | `storage_time_days`, `hemolysis_index` |
 | `Animal_ID`, `Lab_ID` | Animal and laboratory identifiers for traceability. | `Bird_42` |
 
-The `example_data` folder ships a ready-to-run dataset: `sample_metadata_30.csv` lists 30 simulated chickens (ten Control, ten Suspected and ten Infected) along with their bedMethyl files and realistic technical metadata. Sample sheets from versions before 6.1.0 often include a `bedFile` column for legacy 8-column files, which is safely ignored so older sheets still work.
+The `example_data` folder ships a ready-to-run dataset: `sample_metadata_30.csv` lists 30 simulated chickens (ten Control, ten Suspected and ten Infected) along with their bedMethyl files and realistic technical metadata. A `bedFile` column, if the sheet has one, is ignored. The loader uses `bedFileOrg`.
 
 ---
 
@@ -185,8 +186,6 @@ Rscript MethylSense_load_data.R \
 **What happens here:** Each sample's bedMethyl file is read straight from `modkit pileup`, filtered to a single modification code (5mC by default) and minimum read depth, and packed into one compressed methylKit object (`*_methylRaw.qs2`). Before finishing, the script reads that `.qs2` file back and compares it site by site against the original bedMethyl files, checking that methylated and unmethylated columns were not swapped and that read counts add up. Every sample gets a `PASS`, `WARN` or `FAIL` in `*_load_QC_report.txt` so bad inputs get caught before you spend an hour training models on nonsense. The bundled example files are written so this step finishes with `PASS` on every sample.
 
 **One `.qs2` versus a split folder.** The default is one combined `*_methylRaw.qs2`, which is convenient on an HPC node with plenty of RAM. Add `--split_qs2` when you plan to analyse on a laptop or a Slurm job with about 16 GB RAM. That writes a folder of one small `.qs2` per sample plus `manifest.rds`, so analysis can stream one sample at a time instead of unpacking the whole cohort. You can also convert an existing combined file later with `--split_existing path/to/file.qs2`. Pass either the combined file or the split folder (or its `manifest.rds`) to analysis `--qs_file`, and use `--low_memory` on those runs. The DMR test and the saved models are the same either way. See [Step 2b: Low-memory mode on laptops and workstations](#step-2b-low-memory-mode-on-laptops-and-workstations) for copy-paste examples.
-
-Put in the name of your own `.qs2` file or split folder, and the name of your own model directory.
 
 ### Step 2a: Find DMRs, train models and check for data leakage
 
@@ -218,14 +217,14 @@ Rscript MethylSense_analysis.R \
 When it finishes, results live in a folder named after your settings, such as `./training_bed_q0050_cov10_..._noleakcheck/`. Open **`report/ANALYSIS_REPORT.html`** first. It ranks every model, displays the top-10 table with confidence intervals, and shows the **Marker-selection check** table from `--no_leakage`.
 
 > **Tips for your own data**
-> - **Colours and styling:** Override group colours with `--group_colors '#1B5E20,#006064,#4A148C'` (in the same order as `--group_names`), and switch the R figure layout with `--plot_style` (`nature` is the default, or pick `clean`, `prism`, `bmj` or `minimal`). `--plot_engine auto` redraws the main figures in Python when matplotlib, numpy, pandas and scipy are available, and keeps the R figures otherwise. `--plot_engine r` stays in ggplot.
+> - **Plot styles and palettes:** The default is `--plot_style nature --palette methylsense`. Styles are `nature`, `paper`, `clean`, `prism`, `bmj` and `minimal`. Palettes are `methylsense`, `journal`, `okabe-ito`, `nord`, `viridis`, `scarus`, `trigger`, `surgeon`, `flame`, `picasso`, `emperor`, `garibaldi`, `trimma` and `cardinalfish`, or a fishualize species name. Hypermethylation is red and hypomethylation is blue. `--group_colors` sets the group colours yourself. The same two flags work on analysis, the reviewer, the data overview and load_data. See them in [Example figures](#example-figures).
 > - **Speeding up exploration:** Drop `--no_leakage` and `--cpg_report` while experimenting with window sizes or cutoffs, then turn them back on for your final publication run.
 > - **Searching wider:** On real cohorts, a broader `--marker_range` (such as `2:50`) and several window sizes (`--region_dir ./windows`) are well worth testing.
 > - **RAM:** On real Nanopore cohorts, add `--low_memory TRUE`. On about 16 GB machines, use a split `.qs2` folder as well ([Step 2b](#step-2b-low-memory-mode-on-laptops-and-workstations)).
 
 ### Step 2b: Low-memory mode on laptops and workstations
 
-Heavy Nanopore methylation sequencing runs used to push toward ~100 GB RAM. Analysis **6.3.10** changes that.
+Low-memory mode keeps a heavy Nanopore methylation sequencing run on a workstation or a laptop.
 
 **64 GB RAM and up** (workstation or fat laptop): keep the combined `.qs2` and turn on low-memory mode.
 
@@ -247,7 +246,7 @@ Peak RAM in benchmarking on a large cohort was about 41–47 GB with this flag. 
 **About 16 GB RAM** (typical laptop or small Slurm job): split the cohort once, then stream samples during analysis.
 
 ```bash
-# Once: convert an existing combined object
+# Once: convert an existing combined .qs2 file
 Rscript MethylSense_load_data.R \
   --split_existing ./preprocessed/YYYYMMDD_Species_nNN_methylRaw.qs2
 
@@ -347,21 +346,270 @@ This exploratory script zooms out across your entire DMR dataset to draw volcano
 
 ## Example figures
 
-Every figure below comes from the Quick start on the 30-sample chicken dataset. The model is linear discriminant analysis (LDA) with 5 markers of 5 kb, the highest cross-validated accuracy in a screen of six model types across 4 to 12 markers. These drawings are the Python figures. A run uses them automatically when matplotlib, numpy, pandas and scipy can be imported, and keeps the ggplot figures otherwise.
+The figures below come from the 30-sample chicken example, drawn with `--plot_style nature` and `--palette methylsense`. The load views come from `MethylSense_load_data.R`. The model is linear discriminant analysis (LDA) with 5 markers of 5 kb. The style sheet and the palette grid under Marker signature use one fixed signature, so you can compare the frames and the colours.
+
+<details>
+<summary><b>Load overview</b>: sample, chromosome and methylation views from the qs2</summary>
+
+These seven figures are written by `MethylSense_load_data.R` with `--produce_plots` while loading, or later with `--plots_from_qs2_file`. They use the same style and palette as the analysis figures.
+
+<table>
+<tr>
+<td width="50%">
+
+**Mean methylation per sample**
+
+<img src="screenshots/load/mean_methylation.png" alt="Mean methylation per sample" width="100%">
+
+</td>
+<td width="50%">
+
+**Median coverage per sample**
+
+<img src="screenshots/load/median_coverage.png" alt="Median coverage per sample" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**CpG sites kept per sample**
+
+<img src="screenshots/load/sites_loaded.png" alt="CpG sites kept per sample" width="100%">
+
+</td>
+<td width="50%">
+
+**Coverage against methylation**
+
+<img src="screenshots/load/coverage_vs_methylation.png" alt="Coverage against methylation" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**Chromosome methylation**
+
+<img src="screenshots/load/chromosome_methylation.png" alt="Chromosome methylation" width="100%">
+
+</td>
+<td width="50%">
+
+**Chromosome coverage**
+
+<img src="screenshots/load/chromosome_coverage.png" alt="Chromosome coverage" width="100%">
+
+</td>
+</tr>
+</table>
+
+**Methylation across CpG sites**
+
+<img src="screenshots/load/methylation_histogram.png" alt="Methylation histogram" width="80%">
+
+*Sample summaries are rainclouds, with one point per bird, a diamond at the group mean, a Kruskal–Wallis test, and the FDR for every pair. A bracket is drawn where that FDR is below 0.05. Coverage against methylation is a histogram. Chromosome panels are densities of those birds. The methylation histogram shows each bird as a faint line and the group mean as the bold line.*
+
+</details>
 
 **Marker signature**
 
-<img src="screenshots/model_signature.png" alt="Marker signature" width="100%">
+<details>
+<summary><b>--plot_style</b></summary>
 
-*Each faint line is one bird and the bold traces are the group means. Hypermethylated markers sit on the pink side and hypomethylated markers on the blue side, with a colour tile under each marker. The lower left panel overlays the methylation densities for every marker, and the lower right panel shows the pooled nested-CV calls as jittered points.*
+Each panel is the same marker signature with `--palette methylsense`. The flag is `--plot_style` followed by the name above the panel. The grid is two equal columns so each signature is large enough to read.
 
-### Model performance
+<table>
+<tr>
+<td width="50%">
+
+**nature**
+
+<img src="screenshots/signature_gallery/style_nature.png" alt="Marker signature in the nature style" width="100%">
+
+</td>
+<td width="50%">
+
+**paper**
+
+<img src="screenshots/signature_gallery/style_paper.png" alt="Marker signature in the paper style" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**clean**
+
+<img src="screenshots/signature_gallery/style_clean.png" alt="Marker signature in the clean style" width="100%">
+
+</td>
+<td width="50%">
+
+**prism**
+
+<img src="screenshots/signature_gallery/style_prism.png" alt="Marker signature in the prism style" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**bmj**
+
+<img src="screenshots/signature_gallery/style_bmj.png" alt="Marker signature in the bmj style" width="100%">
+
+</td>
+<td width="50%">
+
+**minimal**
+
+<img src="screenshots/signature_gallery/style_minimal.png" alt="Marker signature in the minimal style" width="100%">
+
+</td>
+</tr>
+</table>
+
+</details>
+
+<details>
+<summary><b>--palette</b></summary>
+
+Each panel is the same marker signature with `--plot_style nature`. The flag is `--palette` followed by the name above the panel. The grid is two equal columns so each signature is large enough to read.
+
+<table>
+<tr>
+<td width="50%">
+
+**methylsense**
+
+<img src="screenshots/signature_gallery/palette_methylsense.png" alt="Marker signature with the methylsense palette" width="100%">
+
+</td>
+<td width="50%">
+
+**journal**
+
+<img src="screenshots/signature_gallery/palette_journal.png" alt="Marker signature with the journal palette" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**okabe-ito**
+
+<img src="screenshots/signature_gallery/palette_okabe-ito.png" alt="Marker signature with the okabe-ito palette" width="100%">
+
+</td>
+<td width="50%">
+
+**nord**
+
+<img src="screenshots/signature_gallery/palette_nord.png" alt="Marker signature with the nord palette" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**viridis**
+
+<img src="screenshots/signature_gallery/palette_viridis.png" alt="Marker signature with the viridis palette" width="100%">
+
+</td>
+<td width="50%">
+
+**scarus**
+
+<img src="screenshots/signature_gallery/palette_scarus.png" alt="Marker signature with the scarus palette" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**trigger**
+
+<img src="screenshots/signature_gallery/palette_trigger.png" alt="Marker signature with the trigger palette" width="100%">
+
+</td>
+<td width="50%">
+
+**surgeon**
+
+<img src="screenshots/signature_gallery/palette_surgeon.png" alt="Marker signature with the surgeon palette" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**flame**
+
+<img src="screenshots/signature_gallery/palette_flame.png" alt="Marker signature with the flame palette" width="100%">
+
+</td>
+<td width="50%">
+
+**picasso**
+
+<img src="screenshots/signature_gallery/palette_picasso.png" alt="Marker signature with the picasso palette" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**emperor**
+
+<img src="screenshots/signature_gallery/palette_emperor.png" alt="Marker signature with the emperor palette" width="100%">
+
+</td>
+<td width="50%">
+
+**garibaldi**
+
+<img src="screenshots/signature_gallery/palette_garibaldi.png" alt="Marker signature with the garibaldi palette" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**trimma**
+
+<img src="screenshots/signature_gallery/palette_trimma.png" alt="Marker signature with the trimma palette" width="100%">
+
+</td>
+<td width="50%">
+
+**cardinalfish**
+
+<img src="screenshots/signature_gallery/palette_cardinalfish.png" alt="Marker signature with the cardinalfish palette" width="100%">
+
+</td>
+</tr>
+</table>
+
+</details>
+
+```
+--plot_style nature --palette methylsense
+```
+
+<img src="screenshots/model_signature.png" alt="Marker signature in the nature style with the methylsense palette" width="100%">
+
+*Each faint line is one bird and the bold traces are the group means. Hypermethylated markers sit on the red side and hypomethylated markers on the blue side, with a colour tile under each marker. The lower left panel is methylation at each marker. The lower right panel is cross-validation: the title names the method and the number of folds, and each bird is placed by its true group and the group the model called. The line above the plot is accuracy, sensitivity and specificity from nested cross-validation.*
+
+<details>
+<summary><b>Model performance</b>: confusion matrices, ROC curves, probabilities, UMAP</summary>
 
 **Confusion matrices: independent test set, Monte Carlo CV and nested CV**
 
 <img src="screenshots/confusion_matrix.png" alt="Confusion matrices" width="100%">
 
-*The three panels are the held-out test set, Monte Carlo CV and nested CV. Each cell gives the count and the share of the actual group. The text under each panel name is accuracy, sensitivity and specificity, and the CV panels report those as mean ± SD across folds.*
+*The three panels are the held-out test set, Monte Carlo CV and nested CV. Each bird is a point in the cell for its actual group and its predicted group, and the number is the count. The lines under each panel name are accuracy, sensitivity and specificity with a 95% interval.*
 
 **One-vs-rest ROC curves for every group, plus an overall micro-average**
 
@@ -392,7 +640,10 @@ Every figure below comes from the Quick start on the 30-sample chicken dataset. 
 </tr>
 </table>
 
-### Markers
+</details>
+
+<details>
+<summary><b>Markers</b>: DMR barplot, raincloud, heatmap, bootstrap stability, CpG profile</summary>
 
 <table>
 <tr>
@@ -411,7 +662,7 @@ Every figure below comes from the Quick start on the 30-sample chicken dataset. 
 
 <img src="screenshots/group_methylation_summary.png" alt="Raincloud at the top marker" width="100%">
 
-*Raw bird values, a slim boxplot and a half-violin for the strongest marker, with Kruskal-Wallis and pairwise stars.*
+*One marker, shown as the raw bird values, a slim box and a half-violin.*
 
 </td>
 <td width="33%">
@@ -421,6 +672,17 @@ Every figure below comes from the Quick start on the 30-sample chicken dataset. 
 <img src="screenshots/methylation_heatmap.png" alt="Methylation heatmap" width="100%">
 
 *Sample-by-marker clustering of the 5 chosen DMRs.*
+
+</td>
+</tr>
+<tr>
+<td colspan="3">
+
+**Mean methylation across the classifier markers**
+
+<img src="screenshots/group_methylation_markers.png" alt="Mean methylation across the classifier markers" width="70%">
+
+*Each point is one bird. The value is that bird's mean methylation across every marker in the classifier. The diamond is the group mean, and the brackets are pairwise FDR values below 0.05.*
 
 </td>
 </tr>
@@ -450,9 +712,12 @@ Every figure below comes from the Quick start on the 30-sample chicken dataset. 
 
 <img src="screenshots/dmr_cpg_profile.png" alt="CpG profile" width="75%">
 
-*The window is chr4:33,770,000-33,775,000. Genes and regulatory features sit on the genomic ruler, each bird is a row in the middle, and the curves are group means with a standard-error band. The lollipops are the Infected-minus-Control difference at each CpG.*
+*The window is chr3:103,455,000–103,460,000. Genes and regulatory features sit on the genomic ruler, each bird is a row in the middle, and the curves are group means with a standard-error band. The lollipops are the Infected-minus-Control difference at each CpG.*
 
-### Genome-wide view
+</details>
+
+<details>
+<summary><b>Genome-wide view</b>: DMR and CpG Manhattan plots, volcano plot, ridge plot</summary>
 
 **DMR Manhattan plot**
 
@@ -485,20 +750,23 @@ Every figure below comes from the Quick start on the 30-sample chicken dataset. 
 </tr>
 </table>
 
-### Quality control
+</details>
 
-**Technical variables against the markers**
+<details>
+<summary><b>Quality control</b>: technical variables against the markers</summary>
 
 <img src="screenshots/lmm_associations_summary.png" alt="Technical covariate associations" width="70%">
 
 *Linear models test every pre-analytical variable against every marker with FDR correction. All grey bars is the boring, wonderful result you want: none of the technical variables explains the markers.*
 
+</details>
+
 <details>
-<summary>Example classification tree</summary>
+<summary><b>Example classification tree</b></summary>
 
 <img src="screenshots/rf_decision_tree_example.png" alt="Example classification tree" width="100%">
 
-*An illustrative tree of depth 3 fitted to the same 5 markers. It shows one way the panel can separate the groups.*
+*An example tree fitted to the same 5 markers, drawn with the analysis script's tree plot. Splits are marker thresholds, and the leaves show the called group.*
 
 </details>
 
@@ -539,8 +807,10 @@ training_bed_q0050_.../
             │   ├── tables/       # Calls for animals the model did not train on
             │   └── plots/        # ROC, precision-recall, confusion matrix
             ├── repeated_splits/
-            │   ├── tables/
-            │   └── plots/
+            │   ├── tables/       # Accuracy on each split, and the call for every animal
+            │   └── plots/        # Monte Carlo and nested cross-validation. --no_leakage also adds a comparison of the two marker lists
+            │       ├── monte_carlo/  # Accuracy, sensitivity, specificity and AUC on each Monte Carlo repeat
+            │       └── nested/       # Nested cross-validation beside Monte Carlo, with one ROC curve per outer fold
             └── random_forest/    # Only when the model is a random forest
                 └── plots/
 ```
@@ -584,11 +854,15 @@ Every script prints its complete list of flags with `--help`. The tables below a
 | `--min_mapq` | none | Keep samples with mean MAPQ at or above this value. Dropped samples are listed in the summary. |
 | `--allow_missing` | off | Continue without samples whose file is missing, instead of stopping |
 | `--write_nond` | off | Also write a legacy 8-column `*_CpG_nonD.txt` file per sample |
-| `--keep_first` | off | Treat repeated sites as version 6.0.3 did, keeping the first row. Also writes the nonD files. |
-| `--force_convert` | off | Ignored since 6.1.0. Accepted so older job scripts still run. |
+| `--keep_first` | off | When a site is repeated, keep the first row. Also writes the nonD files. |
+| `--force_convert` | off | Accepted so an older command still runs. It has no effect. |
 | `--no_parallel` | off | Disable parallel processing |
 | `--split_qs2` | off | Write one small `.qs2` per sample plus `manifest.rds` instead of one combined file. Use this for about 16 GB RAM (laptops or small Slurm jobs), then pass that folder to analysis `--qs_file` with `--low_memory`. Keep the single `.qs2` as the default on HPC when RAM is plentiful. |
 | `--split_existing` | | Convert an existing combined `.qs2` into a per-sample folder without re-reading bedMethyl files. |
+| `--produce_plots` | off | While loading, also write sample, chromosome, and methylation-histogram tables and plots. Leave this off unless you want those figures. |
+| `--plot_style` | nature | `nature`, `paper`, `clean`, `prism`, `bmj` or `minimal`. Legends sit under the plot. |
+| `--palette` | methylsense | Same group palettes as analysis. Hypermethylation stays red and hypomethylation stays blue. |
+| `--plots_from_qs2_file` | | Read an existing combined `.qs2`, split folder, or `manifest.rds` and write the same overview. Does not re-read bedMethyl files. Needs `--output_dir`. `--sample_sheet` is optional and only names the groups. A combined file is unpacked whole. A split folder is read one sample at a time. |
 
 Example with sample-level MAPQ filtering:
 
@@ -603,7 +877,16 @@ Rscript MethylSense_load_data.R \
   --cores 8
 ```
 
-**How bedMethyl columns are used.** Files come straight from `modkit pileup` ([column definitions](https://github.com/nanoporetech/modkit#description-of-bedmethyl-output)). Files with 13 or 18 columns, plain or `.gz`, are accepted, including older modkit files that separate columns 10 to 18 with spaces. Column 11 may be a percent or a fraction, and is used only to confirm column 12. A swapped file or counts that do not add up stop the run. Repeated rows for the same site and strand are merged, which is reported as a warning. Both strands are kept. Rebuild objects made before 6.1.0.
+Overview of a cohort that is already a `.qs2` file, without reading the bedMethyl files again:
+
+```bash
+Rscript MethylSense_load_data.R \
+  --plots_from_qs2_file ./preprocessed/cohort_methylRaw.qs2 \
+  --output_dir ./overview \
+  --sample_sheet ./samples.csv
+```
+
+**How bedMethyl columns are used.** Files come straight from `modkit pileup` ([column definitions](https://github.com/nanoporetech/modkit#description-of-bedmethyl-output)). Files with 13 or 18 columns, plain or `.gz`, are accepted, including older modkit files that separate columns 10 to 18 with spaces. Column 11 may be a percent or a fraction, and is used only to confirm column 12. A swapped file or counts that do not add up stop the run. Repeated rows for the same site and strand are merged, which is reported as a warning. Both strands are kept. If a `.qs2` file came from an older load, run the bedMethyl files through the loader again.
 
 | Column | modkit name | Stored as |
 |--------|-------------|-----------|
@@ -628,7 +911,7 @@ Coverage is `numCs + numTs`. This equals column 10 unless column 14 holds other 
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--qs_file` | required | The `.qs2` object from load_data |
+| `--qs_file` | required | The `.qs2` object (or split folder / `manifest.rds`) from load_data |
 | `--output_dir` | required | Output folder prefix |
 | `--window_file` | | One window BED file, such as `windows_5kb.bed` |
 | `--bed_files` | | Several window BED files, comma-separated |
@@ -686,8 +969,9 @@ Coverage is `numCs + numTs`. This equals column 10 unless column 14 holds other 
 |--------|---------|-------------|
 | `--plot_format` | png | `png`, `jpeg`, `svg`, `all`, or a pair such as `png,svg` |
 | `--plot_dpi` | 300 | Resolution |
-| `--plot_style` | nature | `nature`, `clean`, `prism`, `bmj` or `minimal`. Used when the figures stay in R. |
-| `--plot_engine` | auto | `auto` redraws the main figures in Python when matplotlib is available. `python` or `r` force one engine. |
+| `--plot_style` | nature | `nature`, `paper`, `clean`, `prism`, `bmj` or `minimal`. Legends sit under the plot. |
+| `--palette` | methylsense | Group colours. Also `journal`, `okabe-ito`, `nord`, `viridis`, and the fishualize names `scarus`, `trigger`, `surgeon`, `flame`, `picasso`, `emperor`, `garibaldi`, `trimma`, `cardinalfish`, or a species name. Hypermethylation stays red and hypomethylation stays blue. |
+| `--plot_engine` | auto | `auto` draws the figures in Python when matplotlib is available, and in R otherwise. `python` or `r` forces one. |
 | `--cpg_report` | off | CpG-level table, Manhattan plot and profiles of the top DMRs. Memory hungry on large data. |
 | `--cpg_top_dmrs` | 20 | Number of DMRs that get a CpG profile |
 | `--gtf_file` | | GTF file for the gene track in CpG profiles |
@@ -816,8 +1100,9 @@ Rscript MethylSense_analysis.R \
 | `--markdown_author` | | Author names |
 | `--figure_format` | png | `png`, `jpg`, `svg` or `all` |
 | `--figure_resolution` | 300 | Resolution |
-| `--plot_style` | nature | `nature`, `clean`, `prism`, `bmj` or `minimal`. Used when the figures stay in R. |
-| `--plot_engine` | auto | `auto` redraws the main figures in Python when matplotlib is available. `python` or `r` force one engine. |
+| `--plot_style` | nature | `nature`, `paper`, `clean`, `prism`, `bmj` or `minimal`. Legends sit under the plot. |
+| `--palette` | methylsense | Group colours. Also `journal`, `okabe-ito`, `nord`, `viridis`, and the fishualize names `scarus`, `trigger`, `surgeon`, `flame`, `picasso`, `emperor`, `garibaldi`, `trimma`, `cardinalfish`, or a species name. Hypermethylation stays red and hypomethylation stays blue. |
+| `--plot_engine` | auto | `auto` draws the figures in Python when matplotlib is available, and in R otherwise. `python` or `r` forces one. |
 | `--group_colors` | auto | Group colours |
 | `--blind_paths` | off | Hide folder paths in the report |
 
@@ -827,7 +1112,7 @@ Example matching Drag et al. (2026):
 Rscript MethylSense_reviewer.R \
   --model_dir ./results/svm/markers_35 \
   --qs_file ./preprocessed/Chicken_n124.qs2 \
-  --sample_sheet ./AsperMerged_v3.xlsx \
+  --sample_sheet ./sample_metadata.xlsx \
   --model_name "Fast Model Diagnostic Test" \
   --technical_covariates SEQUENCER,cfDNA_conc_ng_uL,number_of_reads,mapping_percentage,mean_coverage \
   --time_analysis Sample_Week \
@@ -879,8 +1164,9 @@ Rscript MethylSense_reviewer.R \
 | `--output_dir` | `dmr_landscape_overview` | Output folder |
 | `--group_colors` | auto | `Group=colour,...` or colours in order |
 | `--plot_format` | png | `png`, `jpg`, `svg` or `pdf` |
-| `--plot_style` | nature | `nature`, `clean`, `prism`, `bmj` or `minimal`. Used when the figures stay in R. |
-| `--plot_engine` | auto | `auto` redraws the main figures in Python when matplotlib is available. `python` or `r` force one engine. |
+| `--plot_style` | nature | `nature`, `paper`, `clean`, `prism`, `bmj` or `minimal`. Legends sit under the plot. |
+| `--palette` | methylsense | Group colours. Also `journal`, `okabe-ito`, `nord`, `viridis`, and the fishualize names `scarus`, `trigger`, `surgeon`, `flame`, `picasso`, `emperor`, `garibaldi`, `trimma`, `cardinalfish`, or a species name. Hypermethylation stays red and hypomethylation stays blue. |
+| `--plot_engine` | auto | `auto` draws the figures in Python when matplotlib is available, and in R otherwise. `python` or `r` forces one. |
 | `--plot_width`, `--plot_height` | 12, 8 | Size in inches |
 | `--plot_dpi` | 300 | Resolution |
 | `--volcano_meth_threshold` | 5 | Methylation difference (%) in the volcano plot |
@@ -1016,12 +1302,12 @@ For other species and diseases, get in touch at markus.drag@sund.ku.dk.
 | A package is missing | Run `Rscript MethylSense_installer.R` again |
 | `xgboost` models fail | Install `MLmetrics` (the installer already includes it) |
 | Too few samples per group | Add `--allow_small_groups`, keeping in mind that groups under 10 samples can easily overfit. 20 or more per group is much happier. |
-| Out of memory | Use larger windows (`--window_file windows_10kb.bed`), fewer models, or leave out `--cpg_report` |
+| Out of memory | Turn on `--low_memory TRUE` (and use `--split_qs2` or `--split_existing` on ~16 GB machines), use larger windows (`--window_file windows_10kb.bed`), fewer models, or leave out `--cpg_report` |
 | Training is taking forever | Try `--models fast`, a narrower `--marker_range`, fewer `--cv_repeats`, or save `--no_leakage` for your final run |
 | No model is saved | Every model landed below `--min_accuracy`. Lower the threshold, or inspect the group separation in the report. |
 | The reviewer cannot find your samples | Point `--sample_id_column` and `--treatment_column` at the exact column names in your sample sheet |
 
-**Typical runtimes** for 30 to 50 samples, two groups and 8 CPU cores:
+**Typical runtimes** for 30 to 50 small/simulated samples, two groups and 8 CPU cores (deep Nanopore cohorts need more RAM—see [Step 2b](#step-2b-low-memory-mode-on-laptops-and-workstations)):
 
 | Step | Runtime | Memory |
 |------|---------|--------|

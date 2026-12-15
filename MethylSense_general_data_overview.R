@@ -119,6 +119,9 @@ normalise_group_label <- function(x) {
 }
 
 auto_colour_for_label <- function(label, index, palette) {
+  if (!identical(methylsense_palette(), "methylsense")) {
+    return(methylsense_group_colour(label, index - 1L))
+  }
   s <- tolower(trimws(as.character(label)))
   if (!nzchar(s) || s %in% c("unlabelled", "na", "nan", "none")) {
     return(METHYLSENSE_COLORS$Neutral)
@@ -165,13 +168,12 @@ parse_overview_group_colors <- function(color_string) {
 
 build_group_colour_map <- function(labels, color_string = NULL) {
   labels <- unique(normalise_group_label(labels))
-  palette <- unique(c(
-    METHYLSENSE_COLORS$Control,
-    METHYLSENSE_COLORS$Suspected,
-    METHYLSENSE_COLORS$Infected,
-    METHYLSENSE_COLORS$Extended,
-    METHYLSENSE_COLORS$Neutral
-  ))
+  if (is.null(color_string) || !nzchar(trimws(as.character(color_string)))) {
+    cols <- methylsense_group_colours(labels)
+    methylsense_remember_groups(labels, cols)
+    return(cols)
+  }
+  palette <- methylsense_palette_values(methylsense_palette(), max(8L, length(labels)))
   parsed <- parse_overview_group_colors(color_string)
   cols <- character(length(labels))
   names(cols) <- labels
@@ -194,6 +196,7 @@ build_group_colour_map <- function(labels, color_string = NULL) {
     }
     cols[lab] <- chosen
   }
+  methylsense_remember_groups(names(cols), cols)
   cols
 }
 
@@ -214,7 +217,7 @@ option_list <- list(
   ),
   make_option(c("--sample_sheet"),
     type = "character", default = NULL,
-    help = "Path to sample metadata Excel file (e.g., AsperMerged_v3.xlsx) [required]",
+    help = "Path to sample metadata Excel file (e.g., sample_metadata.xlsx) [required]",
     metavar = "character"
   ),
   make_option(c("--infection_col"),
@@ -259,7 +262,12 @@ option_list <- list(
   ),
   make_option(c("--plot_style"),
     type = "character", default = "nature",
-    help = "Figure layout: nature (default), clean, prism, bmj, or minimal",
+    help = "Figure layout for both ggplot and Python: nature (default), paper, clean, prism, bmj, or minimal. Legends sit under the plot",
+    metavar = "character"
+  ),
+  make_option(c("--palette"),
+    type = "character", default = "methylsense",
+    help = "Group colours for both ggplot and Python. methylsense is the default. Other choices: journal, okabe-ito, nord, viridis, scarus, trigger, surgeon, flame, picasso, emperor, garibaldi, trimma, cardinalfish, or a fishualize species name. Hypermethylation stays red and hypomethylation stays blue",
     metavar = "character"
   ),
   make_option(c("--plot_engine"),
@@ -315,6 +323,7 @@ option_list <- list(
 opt_parser <- OptionParser(option_list = option_list)
 opt <- parse_args(opt_parser)
 set_methylsense_plot_style(opt$plot_style)
+set_methylsense_palette(opt$palette)
 methylsense_configure_plots(script_dir_theme, opt$plot_engine)
 
 # Validate required arguments
@@ -1205,7 +1214,7 @@ for (region_size in names(all_meth_objects)) {
 
     heatmap_ok <- tryCatch({
       pheatmap(heatmap_matrix,
-        color = colorRampPalette(c("blue", "white", "red"))(100),
+        color = methylsense_methylation_ramp(100),
         breaks = seq(0, 100, length.out = 101),
         cluster_rows = TRUE,
         cluster_cols = TRUE,

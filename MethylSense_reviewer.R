@@ -485,7 +485,11 @@ opts <- list(
   ),
   make_option(c("--plot_style"),
     type = "character", default = "nature",
-    help = "Figure layout: nature (default), clean, prism, bmj, or minimal"
+    help = "Figure layout for both ggplot and Python: nature (default), paper, clean, prism, bmj, or minimal. Legends sit under the plot"
+  ),
+  make_option(c("--palette"),
+    type = "character", default = "methylsense",
+    help = "Group colours for both ggplot and Python. methylsense is the default. Other choices: journal, okabe-ito, nord, viridis, scarus, trigger, surgeon, flame, picasso, emperor, garibaldi, trimma, cardinalfish, or a fishualize species name. Hypermethylation stays red and hypomethylation stays blue"
   ),
   make_option(c("--plot_engine"),
     type = "character", default = "auto",
@@ -496,6 +500,7 @@ opts <- list(
 parser <- OptionParser(option_list = opts)
 opt <- parse_args(parser)
 set_methylsense_plot_style(opt$plot_style)
+set_methylsense_palette(opt$palette)
 methylsense_configure_plots(script_dir_theme, opt$plot_engine)
 
 # Older commands pass --output_subdir. It sets the output directory.
@@ -2522,15 +2527,6 @@ analyse_dmr_group_associations <- function(meth_matrix, sample_metadata, dmr_nam
   ))
 }
 
-# ============================================================================
-# NOTE: The rest of the script follows the same structure as v6.6.0
-# but with ALL p.adjust() calls replaced with apply_multiple_testing()
-# and output labels updated to reflect the chosen method
-#
-# Due to length constraints, I'm showing the key modifications below.
-# The full script would be ~1800 lines with these patterns applied throughout.
-# ============================================================================
-
 cat("################################################################################\n")
 cat("#  MULTIPLE TESTING CORRECTION CONFIGURATION\n")
 cat("################################################################################\n")
@@ -2796,19 +2792,8 @@ if ("actual_class" %in% colnames(sample_metadata)) {
     }
 
     if (is.null(group_colors)) {
-      group_colors <- METHYLSENSE_COLORS$Extended[1:length(group_names)]
-      for (i in seq_along(group_names)) {
-        nm <- group_names[i]
-        if (grepl("Control|Ctrl|Healthy|Normal|Untreated|Mock|Baseline", nm, ignore.case = TRUE)) {
-          group_colors[i] <- METHYLSENSE_COLORS$Control
-        } else if (grepl("Infect|Case|Pos|Cancer|Tumor|Pathogen|Diseas|Asper", nm, ignore.case = TRUE)) {
-          group_colors[i] <- METHYLSENSE_COLORS$Infected
-        } else if (grepl("Suspect", nm, ignore.case = TRUE)) {
-          group_colors[i] <- METHYLSENSE_COLORS$Suspected
-        }
-      }
-      names(group_colors) <- group_names
-      cat("\n          [INFO] Auto-assigned colors from MethylSense palette:\n")
+      group_colors <- methylsense_group_colours(group_names)
+      cat("\n          [INFO] Group colours from palette ", methylsense_palette(), ":\n", sep = "")
       for (grp in names(group_colors)) {
         cat(sprintf("            %s = %s\n", grp, group_colors[grp]))
       }
@@ -3087,7 +3072,7 @@ for (fmt in unique(formats_to_generate)) {
   pheatmap(heatmap_data,
     cluster_rows = FALSE,
     cluster_cols = FALSE,
-    colour = colorRampPalette(c("blue", "white", "red"))(100),
+    colour = methylsense_methylation_ramp(100),
     breaks = seq(0, 100, length.out = 101),
     main = paste(
       "DMR Methylation Heatmap (first", n_heatmap_markers, "markers,",
@@ -6052,7 +6037,8 @@ for (fmt in unique(formats_to_generate)) {
     annotation_col = annotation_df,
     annotation_colors = ann_colors,
     annotation_legend = TRUE,
-    color = colorRampPalette(rev(brewer.pal(11, "RdYlBu")))(100),
+    color = methylsense_methylation_ramp(100),
+    breaks = seq(-1, 1, length.out = 101),
     main = "Sample Correlation Matrix (Pearson)",
     show_rownames = TRUE,
     show_colnames = TRUE,
@@ -7792,7 +7778,7 @@ if (!is.null(opt$time_analysis)) {
         # Create heatmap
         pheatmap::pheatmap(
           heatmap_matrix,
-          color = colorRampPalette(c("blue", "white", "red"))(100),
+          color = methylsense_methylation_ramp(100),
           scale = "row",
           clustering_distance_rows = "euclidean",
           clustering_distance_cols = "euclidean",
@@ -12594,6 +12580,9 @@ if (opt$generate_markdown) {
 }
 
 if (exists("opt") && dir.exists(opt$output_dir)) {
+  if (exists("group_colors") && !is.null(group_colors) && length(group_colors)) {
+    methylsense_remember_groups(names(group_colors), group_colors)
+  }
   if (methylsense_refresh_plots(opt$output_dir, reviewer_dir = opt$output_dir, only = "reviewer")) {
     cat("[PLOT] Publication figures redrawn with MethylSense_plots.py\n")
   }

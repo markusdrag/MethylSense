@@ -5,8 +5,8 @@
 # ================================================================================
 #
 # Script Name: MethylSense_analysis.R
-# Version: 6.3.10
-# Date: 2026-12-11
+# Version: 6.3.11
+# Date: 2026-12-15
 # GitHub: https://github.com/markusdrag/MethylSense
 # Authors: Markus Hodal Drag, Christina Hvilsom, Louise Ladefoged Poulsen,
 #          Henrik Elvang Jensen, Stamatios Alan Tahas, Christoph Leineweber,
@@ -44,8 +44,8 @@
 # ================================================================================
 
 # Script version for logging. The package version lives in MethylSense_version.R.
-SCRIPT_VERSION <- "6.3.10"
-SCRIPT_DATE <- "2026-12-14"
+SCRIPT_VERSION <- "6.3.11"
+SCRIPT_DATE <- "2026-12-15"
 
 cmd_args_ver <- commandArgs(trailingOnly = FALSE)
 file_arg_ver <- grep("^--file=", cmd_args_ver, value = TRUE)
@@ -438,8 +438,10 @@ show_output_structure <- function() {
   cat("|           |   +-- plots/           # ROC, precision-recall, confusion matrix\n")
   cat("|           |\n")
   cat("|           +-- repeated_splits/\n")
-  cat("|           |   +-- tables/          # The same check on many new splits\n")
-  cat("|           |   +-- plots/\n")
+  cat("|           |   +-- tables/          # Accuracy on each split, and the call for every animal\n")
+  cat("|           |   +-- plots/           # Monte Carlo and nested figures. --no_leakage also compares the two marker lists\n")
+  cat("|           |       +-- monte_carlo/ # Accuracy, sensitivity, specificity and AUC on each repeat\n")
+  cat("|           |       +-- nested/      # Nested cross-validation beside Monte Carlo\n")
   cat("|           |\n")
   cat("|           +-- random_forest/       # Only when the model is a random forest\n")
   cat("|               +-- plots/\n")
@@ -1794,8 +1796,10 @@ create_output_structure <- function(base_output_dir) {
     "  windows_in_this_model/plots    bar plot, heatmap, and group summary",
     "  predictions/tables             what the model said about animals it did not train on",
     "  predictions/plots              ROC curves, precision-recall curves, and the confusion matrix",
-    "  repeated_splits/tables         the same check, repeated on new splits of the animals",
-    "  repeated_splits/plots          the figures for those repeats",
+    "  repeated_splits/tables         accuracy on each split, and the call for every animal",
+    "  repeated_splits/plots          Monte Carlo and nested figures. --no_leakage also compares the two marker lists",
+    "    plots/monte_carlo            accuracy, sensitivity, specificity and AUC on each repeat",
+    "    plots/nested                 nested cross-validation beside Monte Carlo, with a ROC curve per outer fold",
     "  random_forest/plots            only when the model is a random forest",
     "",
     "train_and_test_animals/ names the animals in each split.",
@@ -1812,6 +1816,207 @@ create_output_structure <- function(base_output_dir) {
 # Extract individual CpG positions within DMRs for PCR primer design
 # =============================================================================
 
+# Above this many sample-by-CpG rows inside DMRs, the report keeps per-CpG
+# means and leaves the exact AUC blank. It does not stack the whole genome.
+CPG_REPORT_ROW_CAP <- 50000000
+
+cpg_group_sums <- function(hits) {
+  if (is.null(hits) || nrow(hits) < 1L) {
+    return(NULL)
+  }
+  hits[, .(
+    n = .N,
+    n_ok = sum(!is.na(meth_pct)),
+    sum_m = sum(meth_pct, na.rm = TRUE),
+    sumsq = sum(meth_pct * meth_pct, na.rm = TRUE)
+  ), by = .(dmr_number, dmr_id, dmr_start, dmr_end, chr, start, group)]
+}
+
+fold_cpg_group_sums <- function(acc, part) {
+  if (is.null(part) || nrow(part) < 1L) {
+    return(acc)
+  }
+  if (is.null(acc) || nrow(acc) < 1L) {
+    return(part)
+  }
+  both <- data.table::rbindlist(list(acc, part), use.names = TRUE)
+  both[, .(
+    n = sum(as.numeric(n)),
+    n_ok = sum(as.numeric(n_ok)),
+    sum_m = sum(sum_m),
+    sumsq = sum(sumsq)
+  ), by = .(dmr_number, dmr_id, dmr_start, dmr_end, chr, start, group)]
+}
+
+new_cpg_collect_state <- function(row_cap = CPG_REPORT_ROW_CAP) {
+  list(
+    row_cap = as.numeric(row_cap),
+    running_rows = 0,
+    summary_only = FALSE,
+    pieces = list(),
+    sums = NULL,
+    noticed = FALSE
+  )
+}
+
+add_cpg_hits <- function(state, hits) {
+  if (is.null(hits) || nrow(hits) < 1L) {
+    return(state)
+  }
+  hit_n <- as.numeric(nrow(hits))
+  if (!isTRUE(state$summary_only) && (state$running_rows + hit_n) > state$row_cap) {
+    state$summary_only <- TRUE
+    if (!isTRUE(state$noticed)) {
+      log_msg(paste0(
+        "[CPG REPORT] A table of every sample at every CpG inside these DMRs would pass ",
+        format(state$row_cap, big.mark = ",", scientific = FALSE),
+        " rows."
+      ))
+      log_msg("[CPG REPORT] The report will still be written from per-CpG means, with exact per-CpG AUC left blank.")
+      log_msg("[CPG REPORT] Pass --cpg_report FALSE to skip this step. DMR tables and models are already saved.")
+      state$noticed <- TRUE
+    }
+    if (length(state$pieces) > 0L) {
+      state$sums <- fold_cpg_group_sums(
+        state$sums,
+        cpg_group_sums(data.table::rbindlist(state$pieces, use.names = TRUE))
+      )
+      state$pieces <- list()
+      invisible(gc(verbose = FALSE))
+    }
+  }
+  if (isTRUE(state$summary_only)) {
+    state$sums <- fold_cpg_group_sums(state$sums, cpg_group_sums(hits))
+  } else {
+    state$pieces[[length(state$pieces) + 1L]] <- hits
+    state$running_rows <- state$running_rows + hit_n
+  }
+  state
+}
+
+finish_cpg_collect <- function(state) {
+  if (isTRUE(state$summary_only)) {
+    if (is.null(state$sums) || nrow(state$sums) < 1L) {
+      return(NULL)
+    }
+    return(list(summary_only = TRUE, rows = NULL, sums = state$sums))
+  }
+  if (length(state$pieces) < 1L) {
+    return(NULL)
+  }
+  n_rows <- sum(vapply(state$pieces, function(x) as.numeric(nrow(x)), numeric(1)))
+  if (!is.finite(n_rows) || n_rows > .Machine$integer.max) {
+    stop(paste0(
+      "[CPG REPORT] Stopped. The CpG table inside the DMRs has ",
+      format(n_rows, big.mark = ",", scientific = FALSE),
+      " rows, and R cannot bind a table that large. ",
+      "Pass --cpg_report FALSE to skip this step. DMR tables and models are already saved."
+    ))
+  }
+  list(
+    summary_only = FALSE,
+    rows = data.table::rbindlist(state$pieces, use.names = TRUE),
+    sums = NULL
+  )
+}
+
+welch_p_from_summaries <- function(n1, m1, s1, n2, m2, s2) {
+  n1 <- as.numeric(n1)
+  n2 <- as.numeric(n2)
+  p <- rep(NA_real_, length(n1))
+  ok <- n1 >= 2 & n2 >= 2 & is.finite(m1) & is.finite(m2) & is.finite(s1) & is.finite(s2)
+  if (!any(ok)) {
+    return(p)
+  }
+  v1 <- s1[ok]^2
+  v2 <- s2[ok]^2
+  se2 <- v1 / n1[ok] + v2 / n2[ok]
+  good <- is.finite(se2) & se2 > 0
+  p_ok <- rep(NA_real_, sum(ok))
+  if (any(good)) {
+    tstat <- (m1[ok][good] - m2[ok][good]) / sqrt(se2[good])
+    df <- se2[good]^2 / (
+      (v1[good] / n1[ok][good])^2 / (n1[ok][good] - 1) +
+        (v2[good] / n2[ok][good])^2 / (n2[ok][good] - 1)
+    )
+    p_ok[good] <- 2 * stats::pt(-abs(tstat), df)
+  }
+  p[ok] <- p_ok
+  p
+}
+
+cpg_stats_from_group_sums <- function(sums, group_names, positive_class, reference_class) {
+  sums <- data.table::as.data.table(data.table::copy(sums))
+  n_ok <- as.numeric(sums$n_ok)
+  sum_m <- as.numeric(sums$sum_m)
+  sumsq <- as.numeric(sums$sumsq)
+  mean_g <- rep(NA_real_, length(n_ok))
+  sd_g <- rep(NA_real_, length(n_ok))
+  has_mean <- is.finite(n_ok) & n_ok > 0
+  mean_g[has_mean] <- sum_m[has_mean] / n_ok[has_mean]
+  has_sd <- is.finite(n_ok) & n_ok > 1
+  var_g <- (sumsq[has_sd] - (sum_m[has_sd]^2) / n_ok[has_sd]) / (n_ok[has_sd] - 1)
+  var_g[is.finite(var_g) & var_g < 0] <- 0
+  sd_g[has_sd] <- sqrt(var_g)
+  sums[, `:=`(mean_g = mean_g, sd_g = sd_g)]
+
+  keys <- c("dmr_number", "dmr_id", "dmr_start", "dmr_end", "chr", "start")
+  out <- unique(sums[, keys, with = FALSE])
+  for (gn in group_names) {
+    g <- sums[group == gn, c(keys, "n", "n_ok", "mean_g", "sd_g"), with = FALSE]
+    if (nrow(g) < 1L) {
+      next
+    }
+    data.table::setnames(
+      g,
+      c("n", "n_ok", "mean_g", "sd_g"),
+      c(paste0("n__", gn), paste0("ok__", gn), paste0("meth_mean_", gn), paste0("meth_sd_", gn))
+    )
+    out <- g[out, on = keys]
+  }
+  for (gn in group_names) {
+    n_col <- paste0("n__", gn)
+    ok_col <- paste0("ok__", gn)
+    mean_col <- paste0("meth_mean_", gn)
+    sd_col <- paste0("meth_sd_", gn)
+    if (!n_col %in% names(out)) {
+      out[, (n_col) := 0]
+      out[, (ok_col) := 0]
+      out[, (mean_col) := NA_real_]
+      out[, (sd_col) := NA_real_]
+    }
+    out[is.na(get(n_col)), (n_col) := 0]
+    out[is.na(get(ok_col)), (ok_col) := 0]
+    out[, (paste0("n_samples_", gn)) := as.integer(get(n_col))]
+  }
+
+  n_ref <- as.numeric(out[[paste0("n__", reference_class)]])
+  n_pos <- as.numeric(out[[paste0("n__", positive_class)]])
+  n_ok_ref <- as.numeric(out[[paste0("ok__", reference_class)]])
+  n_ok_pos <- as.numeric(out[[paste0("ok__", positive_class)]])
+  mean_ref <- out[[paste0("meth_mean_", reference_class)]]
+  mean_pos <- out[[paste0("meth_mean_", positive_class)]]
+  sd_ref <- out[[paste0("meth_sd_", reference_class)]]
+  sd_pos <- out[[paste0("meth_sd_", positive_class)]]
+  effect <- ifelse(!is.na(mean_ref) & !is.na(mean_pos), mean_pos - mean_ref, NA_real_)
+  pooled <- sqrt(((n_ref - 1) * sd_ref^2 + (n_pos - 1) * sd_pos^2) / (n_ref + n_pos - 2))
+  cohens <- ifelse(
+    n_ref > 1 & n_pos > 1 & is.finite(sd_ref) & is.finite(sd_pos) &
+      is.finite(pooled) & pooled > 0,
+    effect / pooled,
+    NA_real_
+  )
+  pvalue <- welch_p_from_summaries(n_ok_pos, mean_pos, sd_pos, n_ok_ref, mean_ref, sd_ref)
+  out[, effect_size := effect]
+  out[, cohens_d := cohens]
+  out[, pvalue := pvalue]
+  out[, single_cpg_auc := NA_real_]
+  group_cols <- unlist(lapply(group_names, function(gn) {
+    c(paste0("n_samples_", gn), paste0("meth_mean_", gn), paste0("meth_sd_", gn))
+  }), use.names = FALSE)
+  out[, c(keys, "effect_size", "cohens_d", "pvalue", "single_cpg_auc", group_cols), with = FALSE]
+}
+
 # Keep CpGs whose start sits inside a DMR. One sample is read at a time so
 # the report does not hold every CpG from every sample at once.
 # sample_source may be a methylRawList or a split manifest list.
@@ -1819,7 +2024,7 @@ low_memory_cpgs_in_dmrs <- function(sample_source, dmr_dt, sample_groups,
                                     scale_factors = NULL,
                                     keep_chroms = NULL,
                                     drop_chroms = NULL) {
-  log_msg("[LOWMEM] Reading one sample at a time and keeping CpGs inside DMRs")
+  log_msg("[CPG REPORT] Reading one sample at a time and keeping CpGs inside DMRs")
   dmr_key <- data.table::data.table(
     chr = as.character(dmr_dt$chr),
     start = as.numeric(dmr_dt$start),
@@ -1837,7 +2042,7 @@ low_memory_cpgs_in_dmrs <- function(sample_source, dmr_dt, sample_groups,
   if (is.null(scale_factors) || length(scale_factors) != n) {
     scale_factors <- rep(1, n)
   }
-  pieces <- vector("list", n)
+  state <- new_cpg_collect_state()
   for (i in seq_len(n)) {
     if (i %% 20 == 0 || i == n) {
       log_msg(paste("  Processing sample", i, "/", n))
@@ -1871,7 +2076,7 @@ low_memory_cpgs_in_dmrs <- function(sample_source, dmr_dt, sample_groups,
     if (nrow(hits) < 1L) next
     hits[, meth_pct := numCs / (numCs + numTs) * 100]
     # foverlaps keeps the DMR start in `start` and the CpG start in `i.start`.
-    pieces[[i]] <- hits[, .(
+    state <- add_cpg_hits(state, hits[, .(
       chr,
       start = i.start,
       end = cpg_end,
@@ -1882,13 +2087,11 @@ low_memory_cpgs_in_dmrs <- function(sample_source, dmr_dt, sample_groups,
       dmr_id,
       dmr_start,
       dmr_end
-    )]
+    )])
     rm(sample_data, cpg, hits)
     if (i %% 5L == 0L) invisible(gc(verbose = FALSE))
   }
-  pieces <- pieces[!vapply(pieces, is.null, logical(1))]
-  if (length(pieces) < 1L) return(NULL)
-  data.table::rbindlist(pieces)
+  finish_cpg_collect(state)
 }
 
 #' Extract CpG-level details from DMRs
@@ -1925,10 +2128,9 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector,
     dmr_df <- dmr_df[order(as.numeric(dmr_df[[rank_col[1]]]), tie_break), , drop = FALSE]
   }
   log_msg("================================================================================")
-  log_msg("CPG-LEVEL REPORT v1.1 (2025-12-29)")
-  log_msg("Extracting individual CpG statistics for DMR regions")
-  log_msg("================================================================================")
-  log_msg("[!] This is a memory-intensive operation. HPC recommended.")
+  log_msg("CPG-LEVEL REPORT")
+  log_msg("CpGs are read one sample at a time, and only positions inside DMRs are kept.")
+  log_msg("Pass --cpg_report FALSE to skip this step. DMR tables and models do not need it.")
   log_msg("================================================================================")
 
   start_time <- Sys.time()
@@ -1939,11 +2141,8 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector,
   log_msg(paste("  Samples:", n_samples))
   log_msg(paste("  Groups:", paste(group_names, collapse = " vs ")))
 
-  # Step 1: Extract all CpG data from samples
   log_msg("")
-  log_msg("[STEP 1/4] Extracting CpG data from all samples...")
-
-  all_cpg_data <- list()
+  log_msg("[STEP 1/4] Reading each sample and keeping CpGs that sit inside a DMR...")
 
   # Group labels travel with the samples. Numeric codes are accepted only
   # when they are already 0, 1, 2 in --group_names order.
@@ -1976,104 +2175,42 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector,
   dmr_dt <- data.table::as.data.table(dmr_df)
   dmr_dt$dmr_id <- paste0("chr", dmr_dt$chr, ":", dmr_dt$start, "-", dmr_dt$end)
 
-  use_stream_cpg <- (exists("opt") && isTRUE(opt$low_memory)) ||
-    (exists("MS_SPLIT_MODE") && isTRUE(MS_SPLIT_MODE))
-  if (use_stream_cpg) {
-    cpg_source <- meth_list
-    cpg_scales <- NULL
-    cpg_keep <- NULL
-    cpg_drop <- NULL
-    if (exists("MS_SPLIT_MODE") && isTRUE(MS_SPLIT_MODE) &&
-        exists("MS_SPLIT_MANIFEST") && !is.null(MS_SPLIT_MANIFEST)) {
-      cpg_source <- MS_SPLIT_MANIFEST
-      cpg_scales <- if (exists("MS_SCALE_FACTORS")) MS_SCALE_FACTORS else NULL
-      cpg_keep <- if (exists("MS_KEEP_CHROMS")) MS_KEEP_CHROMS else NULL
-      cpg_drop <- if (exists("MS_DROP_CHROMS")) MS_DROP_CHROMS else NULL
-    }
-    cpgs_filtered <- low_memory_cpgs_in_dmrs(
-      cpg_source, dmr_dt, sample_groups,
-      scale_factors = cpg_scales,
-      keep_chroms = cpg_keep,
-      drop_chroms = cpg_drop
-    )
-    if (is.null(cpgs_filtered) || nrow(cpgs_filtered) < 1L) {
-      log_msg("[WARN] No CpGs found within DMR regions!")
-      return(NULL)
-    }
-    log_msg(paste("  CpGs within DMRs:", format(nrow(cpgs_filtered), big.mark = ",")))
-  } else {
-  for (i in seq_along(meth_list)) {
-    if (i %% 20 == 0 || i == length(meth_list)) {
-      log_msg(paste("  Processing sample", i, "/", n_samples))
-    }
-    sample_data <- getData(meth_list[[i]])
-    sample_data$meth_pct <- sample_data$numCs / (sample_data$numCs + sample_data$numTs) * 100
-    sample_data$sample_id <- i
-    # Multi-group support: map treatment value to group name
-    sample_data$group <- sample_groups[i]
-    all_cpg_data[[i]] <- sample_data[, c("chr", "start", "end", "meth_pct", "sample_id", "group")]
+  cpg_source <- meth_list
+  cpg_scales <- NULL
+  cpg_keep <- NULL
+  cpg_drop <- NULL
+  if (exists("MS_SPLIT_MODE") && isTRUE(MS_SPLIT_MODE) &&
+      exists("MS_SPLIT_MANIFEST") && !is.null(MS_SPLIT_MANIFEST)) {
+    cpg_source <- MS_SPLIT_MANIFEST
+    cpg_scales <- if (exists("MS_SCALE_FACTORS")) MS_SCALE_FACTORS else NULL
+    cpg_keep <- if (exists("MS_KEEP_CHROMS")) MS_KEEP_CHROMS else NULL
+    cpg_drop <- if (exists("MS_DROP_CHROMS")) MS_DROP_CHROMS else NULL
   }
-
-  all_cpgs <- data.table::rbindlist(all_cpg_data)
-  log_msg(paste("  Total CpG observations:", format(nrow(all_cpgs), big.mark = ",")))
-
-  # Step 2: Filter CpGs to those within DMRs
-  log_msg("")
-  log_msg("[STEP 2/4] Filtering CpGs to DMR regions...")
-
-  # Create DMR lookup with unique IDs
-  dmr_dt <- data.table::as.data.table(dmr_df)
-
-  # Always create unique DMR IDs using chr:start-end (more meaningful than just numbers)
-  dmr_dt$dmr_id <- paste0("chr", dmr_dt$chr, ":", dmr_dt$start, "-", dmr_dt$end)
-
-  # For each CpG, check if it falls within any DMR
-  data.table::setkey(all_cpgs, chr, start)
-
-  # More memory-efficient: process per DMR
-  cpg_in_dmr_list <- list()
-
-  for (d in seq_len(nrow(dmr_dt))) {
-    if (d %% 10 == 0 || d == nrow(dmr_dt)) {
-      log_msg(paste("  [PROGRESS] DMR", d, "/", nrow(dmr_dt)))
-    }
-
-    dmr_chr <- as.character(dmr_dt$chr[d])
-    dmr_start <- dmr_dt$start[d]
-    dmr_end <- dmr_dt$end[d]
-    dmr_id <- dmr_dt$dmr_id[d]
-
-    # Get CpGs in this DMR
-    cpgs_in_range <- all_cpgs[chr == dmr_chr & start >= dmr_start & start <= dmr_end]
-
-    if (nrow(cpgs_in_range) > 0) {
-      cpgs_in_range$dmr_number <- d # DMR rank/number
-      cpgs_in_range$dmr_id <- dmr_id
-      cpgs_in_range$dmr_start <- dmr_start
-      cpgs_in_range$dmr_end <- dmr_end
-      cpg_in_dmr_list[[d]] <- cpgs_in_range
-    }
-  }
-
-  if (length(cpg_in_dmr_list) == 0) {
+  collected <- low_memory_cpgs_in_dmrs(
+    cpg_source, dmr_dt, sample_groups,
+    scale_factors = cpg_scales,
+    keep_chroms = cpg_keep,
+    drop_chroms = cpg_drop
+  )
+  if (is.null(collected)) {
     log_msg("[WARN] No CpGs found within DMR regions!")
     return(NULL)
   }
 
-  cpgs_filtered <- data.table::rbindlist(cpg_in_dmr_list)
-  log_msg(paste("  CpGs within DMRs:", format(nrow(cpgs_filtered), big.mark = ",")))
-
-  # Free memory
-  rm(all_cpgs, all_cpg_data, cpg_in_dmr_list)
-  gc()
-  }
-
-  # Step 3: Calculate per-CpG statistics
   log_msg("")
   log_msg("[STEP 3/4] Calculating per-CpG statistics...")
 
-  # For multi-group support: calculate stats for each group dynamically
-  n_groups <- length(group_names)
+  if (isTRUE(collected$summary_only)) {
+    log_msg(paste(
+      "  CpG group rows summarised:",
+      format(nrow(collected$sums), big.mark = ",", scientific = FALSE)
+    ))
+    cpg_stats <- cpg_stats_from_group_sums(
+      collected$sums, group_names, positive_class, reference_class
+    )
+  } else {
+  cpgs_filtered <- collected$rows
+  log_msg(paste("  CpGs within DMRs:", format(nrow(cpgs_filtered), big.mark = ",")))
 
   cpg_stats <- cpgs_filtered[,
     {
@@ -2159,6 +2296,7 @@ extract_cpg_details <- function(meth_list, dmr_df, treatment_vector,
     },
     by = .(dmr_number, dmr_id, dmr_start, dmr_end, chr, start)
   ]
+  }
 
 
   # Step 4: Calculate distance to next CpG
@@ -2228,7 +2366,7 @@ generate_cpg_manhattan <- function(cpg_stats, output_dir, plot_formats = c("jpeg
   plot_data[, bp_cum := start + cum_len]
 
   # Color by direction (hyper = red, hypo = blue)
-  direction_colors <- c("Hypermethylated" = "#D73027", "Hypomethylated" = "#4575B4")
+  direction_colors <- c("Hypermethylated" = METHYLSENSE_COLORS$Hyper, "Hypomethylated" = METHYLSENSE_COLORS$Hypo)
 
   p <- ggplot2::ggplot(plot_data, ggplot2::aes(x = bp_cum, y = meth_diff, color = direction)) +
     ggplot2::geom_point(alpha = 0.7, size = 1.5) +
@@ -2412,18 +2550,7 @@ resolve_cpg_group_colors <- function(group_names, output_dir, opt_group_colors =
   }
 
   fill_methylsense_by_name <- function(gnames) {
-    cols <- METHYLSENSE_COLORS$Extended[seq_along(gnames)]
-    for (i in seq_along(gnames)) {
-      nm <- gnames[i]
-      if (grepl("Control", nm, ignore.case = TRUE)) {
-        cols[i] <- METHYLSENSE_COLORS$Control
-      } else if (grepl("Infect|Asper", nm, ignore.case = TRUE)) {
-        cols[i] <- METHYLSENSE_COLORS$Infected
-      } else if (grepl("Suspect", nm, ignore.case = TRUE)) {
-        cols[i] <- METHYLSENSE_COLORS$Suspected
-      }
-    }
-    cols
+    unname(methylsense_group_colours(gnames))
   }
 
   if (!is.null(opt_group_colors) && nzchar(as.character(opt_group_colors))) {
@@ -2519,17 +2646,7 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
 
   # Default colours: MethylSense palette (not generic ColorBrewer blue/red/green)
   if (is.null(group_colors) || length(group_colors) < n_groups) {
-    group_colors <- METHYLSENSE_COLORS$Extended[seq_len(n_groups)]
-    for (i in seq_len(n_groups)) {
-      nm <- group_names[i]
-      if (grepl("Control", nm, ignore.case = TRUE)) {
-        group_colors[i] <- METHYLSENSE_COLORS$Control
-      } else if (grepl("Infect|Asper", nm, ignore.case = TRUE)) {
-        group_colors[i] <- METHYLSENSE_COLORS$Infected
-      } else if (grepl("Suspect", nm, ignore.case = TRUE)) {
-        group_colors[i] <- METHYLSENSE_COLORS$Suspected
-      }
-    }
+    group_colors <- unname(methylsense_group_colours(group_names))
   }
 
   # Create long-format data for all groups dynamically
@@ -2582,7 +2699,11 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
   dmr_end <- unique(dmr_data$dmr_end)[1]
   n_cpgs <- nrow(dmr_data)
   mean_effect <- round(mean(dmr_data$effect_size, na.rm = TRUE), 1)
-  mean_auc <- round(mean(dmr_data$single_cpg_auc, na.rm = TRUE), 2)
+  mean_auc <- if (all(is.na(dmr_data$single_cpg_auc))) {
+    "not calculated"
+  } else {
+    round(mean(dmr_data$single_cpg_auc, na.rm = TRUE), 2)
+  }
 
   # Main line plot (MethylArtist style)
   # Use color for lines/points and fill for ribbons
@@ -2619,7 +2740,7 @@ generate_cpg_barplot <- function(cpg_stats, target_dmr_id, dmr_number, output_di
     ggplot2::geom_bar(stat = "identity", width = 0.6) +
     ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
     ggplot2::scale_fill_manual(
-      values = c("Hyper" = "#D73027", "Hypo" = "#4575B4", "No difference" = "grey70")
+      values = c("Hyper" = METHYLSENSE_COLORS$Hyper, "Hypo" = METHYLSENSE_COLORS$Hypo, "No difference" = METHYLSENSE_COLORS$Neutral)
     ) +
     ggplot2::scale_x_continuous(
       breaks = seq_len(n_cpgs), labels = paste0("", seq_len(n_cpgs)),
@@ -4012,7 +4133,11 @@ option_list <- list(
   ),
   make_option(c("--plot_style"),
     type = "character", default = "nature",
-    help = "Figure layout: nature (default), clean, prism, bmj, or minimal"
+    help = "Figure layout for both ggplot and Python: nature (default), paper, clean, prism, bmj, or minimal. Legends sit under the plot"
+  ),
+  make_option(c("--palette"),
+    type = "character", default = "methylsense",
+    help = "Group colours for both ggplot and Python. methylsense matches Control, Suspected and Infected by name. Other choices follow --group_names order: journal, okabe-ito, nord, viridis, scarus, trigger, surgeon, flame, picasso, emperor, garibaldi, trimma, cardinalfish, or a fishualize species name. Hypermethylation stays red and hypomethylation stays blue. --group_colors overrides the group colours"
   ),
   make_option(c("--plot_engine"),
     type = "character", default = "auto",
@@ -4058,7 +4183,7 @@ option_list <- list(
   # CPG-LEVEL REPORT OPTIONS
   make_option(c("--cpg_report"),
     action = "store_true", default = FALSE,
-    help = "Generate CpG-level report with individual CpG stats per DMR [HPC recommended, memory intensive]"
+    help = "Write the CpG table and plots for positions inside DMRs. TRUE or FALSE. FALSE skips this step. DMR tables and models are saved either way [default: %default]"
   ),
   make_option(c("--cpg_top_dmrs"),
     type = "integer", default = 20,
@@ -4201,6 +4326,7 @@ opt_parser <- OptionParser(
 )
 opt <- parse_args(opt_parser, args = cli_args)
 set_methylsense_plot_style(opt$plot_style)
+set_methylsense_palette(opt$palette)
 methylsense_configure_plots(script_dir_theme, opt$plot_engine)
 
 # --qval and --qvalue_threshold are separate options. The later flag wins.
@@ -4338,24 +4464,14 @@ if (!is.null(opt$group_colors)) {
     ))
   }
 } else if (!is.null(group_names_list)) {
-  # AUTO-ASSIGN from MethylSense palette if not provided
-  group_colors_list <- METHYLSENSE_COLORS$Extended[1:length(group_names_list)]
-  for (i in seq_along(group_names_list)) {
-    nm <- group_names_list[i]
-    if (grepl("Control", nm, ignore.case = TRUE)) {
-      group_colors_list[i] <- METHYLSENSE_COLORS$Control
-    } else if (grepl("Infect|Asper", nm, ignore.case = TRUE)) {
-      group_colors_list[i] <- METHYLSENSE_COLORS$Infected
-    } else if (grepl("Suspect", nm, ignore.case = TRUE)) {
-      group_colors_list[i] <- METHYLSENSE_COLORS$Suspected
-    }
-  }
-  log_msg(paste("[COLORS] Auto-assigned colors from MethylSense palette:", paste(group_colors_list, collapse = ", ")))
+  group_colors_list <- unname(methylsense_group_colours(group_names_list))
+  log_msg(paste("[COLORS] Group colours from palette", methylsense_palette(), ":", paste(group_colors_list, collapse = ", ")))
 }
 
 # Create named color vector
 if (!is.null(group_colors_list) && !is.null(group_names_list)) {
   names(group_colors_list) <- group_names_list
+  methylsense_remember_groups(group_names_list, group_colors_list)
   log_msg(paste("[COLORS] Final group colors:"))
   for (i in seq_along(group_names_list)) {
     log_msg(paste("   ", group_names_list[i], "=", group_colors_list[i]))
@@ -6985,8 +7101,8 @@ plot_dmr_barplot <- function(dmrs, treatment_groups, output_dir, region_label, n
           vjust = 0.5, size = 3
         ) +
         scale_fill_manual(values = c(
-          "Hypermethylated" = "#d73027",
-          "Hypomethylated" = "#4575b4"
+          "Hypermethylated" = METHYLSENSE_COLORS$Hyper,
+          "Hypomethylated" = METHYLSENSE_COLORS$Hypo
         )) +
         # REMOVED: scale_x_discrete (not needed, x-axis is DMR_ID not Group)
         coord_flip() +
@@ -7341,8 +7457,7 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
       # Set default colors if not found
       n_classes <- length(group_names_ordered)
       if (is.null(color_palette)) {
-        color_palette <- c("#d73027", "#4575b4", "#1a9850", "#fee090", "#9970ab")[1:n_classes]
-        names(color_palette) <- group_names_ordered
+        color_palette <- methylsense_group_colours(group_names_ordered)
       }
 
       log_msg(paste("[ROC] Group order:", paste(group_names_ordered, collapse = " -> ")))
@@ -7398,7 +7513,7 @@ plot_roc_curves <- function(pred_prob, actual_labels, model_name, output_dir,
         roc_color <- if (pos_class %in% names(color_palette)) {
           color_palette[pos_class]
         } else {
-          "#d73027" # Fallback red
+          METHYLSENSE_COLORS$Hyper
         }
 
         # Create binary ROC plot
@@ -7610,8 +7725,7 @@ plot_pr_curves <- function(pred_prob, actual_labels, model_name, output_dir,
 
       n_classes <- length(group_names_ordered)
       if (is.null(color_palette)) {
-        color_palette <- c("#d73027", "#4575b4", "#1a9850", "#fee090", "#9970ab")[1:n_classes]
-        names(color_palette) <- group_names_ordered
+        color_palette <- methylsense_group_colours(group_names_ordered)
       }
 
       log_msg(paste("[PR] Group order:", paste(group_names_ordered, collapse = " -> ")))
@@ -7645,7 +7759,7 @@ plot_pr_curves <- function(pred_prob, actual_labels, model_name, output_dir,
         pr_color <- if (pos_class %in% names(color_palette)) {
           color_palette[pos_class]
         } else {
-          "#d73027"
+          METHYLSENSE_COLORS$Hyper
         }
 
         pr_data <- data.frame(
@@ -8343,7 +8457,7 @@ plot_prediction_probabilities <- function(pred_prob, actual_labels, model_name,
             geom_jitter(width = 0.2, size = 3, alpha = 0.7) +
             geom_hline(yintercept = 0.5, linetype = "dashed", color = "gray50") +
             scale_color_manual(
-              values = c("FALSE" = "#d73027", "TRUE" = "#1a9850"),
+              values = c("FALSE" = METHYLSENSE_COLORS$Hyper, "TRUE" = METHYLSENSE_COLORS$Control),
               labels = c("FALSE" = "Incorrect", "TRUE" = "Correct")
             ) +
             scale_x_discrete(
@@ -8753,7 +8867,7 @@ plot_nested_cv_results <- function(cv_result_regular, cv_result_nested,
           ) +
           geom_vline(xintercept = 0.5, linetype = "dotted", color = "gray70", alpha = 0.5) +
           scale_color_manual(
-            values = c("Regular CV" = "#4575b4", "Nested CV" = "#d73027"),
+            values = c("Regular CV" = METHYLSENSE_COLORS$Suspected, "Nested CV" = METHYLSENSE_COLORS$Infected),
             labels = c(
               "Regular CV" = "Regular CV (may be optimistic)",
               "Nested CV" = "Nested CV (model retuned per fold)"
@@ -9180,7 +9294,7 @@ plot_random_forest_viz <- function(model_fit, train_data, dmrs, output_dir, regi
           p_importance <- ggplot(importance_data, aes(x = reorder(Feature, Importance), y = Importance)) +
             geom_bar(stat = "identity", aes(fill = Direction), alpha = 0.8) +
             coord_flip() +
-            scale_fill_manual(values = c("Hyper" = "#d73027", "Hypo" = "#4575b4", "Unknown" = "gray70")) +
+            scale_fill_manual(values = c("Hyper" = METHYLSENSE_COLORS$Hyper, "Hypo" = METHYLSENSE_COLORS$Hypo, "Unknown" = METHYLSENSE_COLORS$Neutral)) +
             labs(
               title = "Random forest feature importance",
               subtitle = paste("Top DMRs | Region:", region_label),
@@ -9634,7 +9748,7 @@ plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
           )
         }
 
-        annotation_colors$Direction <- c("Hyper" = "#d73027", "Hypo" = "#4575b4")
+        annotation_colors$Direction <- c("Hyper" = METHYLSENSE_COLORS$Hyper, "Hypo" = METHYLSENSE_COLORS$Hypo)
       } else {
         annotation_row <- NULL
       }
@@ -9698,7 +9812,7 @@ plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
         ggplot2::geom_tile() +
         ggplot2::facet_grid(~Group, scales = "free_x", space = "free_x") +
         ggplot2::scale_fill_gradient2(
-          low = "#4575b4", mid = "white", high = "#d73027", midpoint = 0,
+          low = METHYLSENSE_COLORS$Hypo, mid = "white", high = METHYLSENSE_COLORS$Hyper, midpoint = 0,
           name = "Row z-score"
         ) +
         ggplot2::labs(title = heat_title, x = NULL, y = NULL) +
@@ -9718,7 +9832,6 @@ plot_methylation_heatmap <- function(methylation_matrix, treatment_groups, dmrs,
         height = max(6, nrow(z_mat) * 0.32 + 1.6)
       )
 
-      # ===== NEW: EXPORT HEATMAP DATA TO CSV (FINAL FIX) =====
       tryCatch(
         {
           # Transpose back: samples as rows, DMRs as columns
@@ -11830,6 +11943,7 @@ if (length(region_data) == 0 && !opt$force_ml) {
   if (isTRUE(opt$cpg_report)) {
     log_msg("")
     log_msg("[CPG REPORT] Running CpG-level report from cached results...")
+    log_msg("[CPG REPORT] Pass --cpg_report FALSE to skip this step. DMR tables and models are already saved.")
 
     cpg_tsv_path <- file.path(opt$output_dir, "methylation_at_each_cpg", "cpg_level_dmr_report.tsv")
     if (!file.exists(cpg_tsv_path)) {
@@ -12011,7 +12125,8 @@ if (length(region_data) == 0 && !opt$force_ml) {
               error_msg <- if (is.null(e$message) || e$message == "") conditionMessage(e) else e$message
               log_msg("[ERROR] CPG REPORT GENERATION FAILED")
               log_msg(paste("  Error:", error_msg))
-              log_msg("[HINT] This may be due to insufficient memory, missing DMR data, or plotting issues")
+              log_msg("[CPG REPORT] DMR tables and model results are already saved.")
+              log_msg("[CPG REPORT] Pass --cpg_report FALSE to skip this step.")
             }
           )
         }
@@ -12096,7 +12211,6 @@ for (region_idx in seq_along(region_data)) {
         }
 
         log_msg(paste("[OK] Loaded precomputed data:", nrow(X_all_dmrs), "samples x", ncol(X_all_dmrs), "DMRs"))
-        # NEW CODE BLOCK - ADD THIS
         # Reconstruct ml_data from precomputed matrix
         log_msg("[PROCESS] Reconstructing ml_data from precomputed matrix...")
 
@@ -12113,7 +12227,6 @@ for (region_idx in seq_along(region_data)) {
         # Verify
         log_msg(paste("[OK] Reconstructed ml_data:", nrow(ml_data), "samples x", ncol(ml_data), "columns"))
         log_msg(paste("[DATA] Class distribution:", paste(table(ml_data$label), collapse = ", ")))
-        # END NEW CODE BLOCK
 
         # Ensure DMR_ID column exists
         if (!"DMR_ID" %in% colnames(dmrs)) {
@@ -13086,7 +13199,6 @@ for (region_idx in seq_along(region_data)) {
       ml_data$label <- droplevels(ml_data$label)
 
       log_msg(paste("[OK] ml_data ready for ML training"))
-      # ===== END OF NEW BLOCK =====
 
       # Machine learning for each marker set - TRAIN FIRST, CHECK ACCURACY, THEN SAVE/PLOT
       model_results_for_region <- list()
@@ -13209,7 +13321,6 @@ for (region_idx in seq_along(region_data)) {
           ))
           log_msg(paste("   Class distribution:", paste(table(ml_data_subset$label), collapse = " / ")))
         }
-        # ============== END OF NEW CODE ==============
 
         class_counts <- table(ml_data_subset$label)
         small_classes <- names(class_counts[class_counts < 4])
@@ -13608,7 +13719,6 @@ for (region_idx in seq_along(region_data)) {
           }
         }
 
-        # ===== ADD THIS BLOCK HERE =====
         # Save train/test split for validation
         split_record_file <- file.path(
           output_dirs$train_test_splits,
@@ -13634,7 +13744,6 @@ for (region_idx in seq_along(region_data)) {
           "Saved train/test split", split_record_file,
           paste(nrow(train_data), "train /", nrow(test_data), "test")
         )
-        # ===== END NEW BLOCK =====
 
         imputed_holdout <- impute_from_training(train_data, test_data)
         train_data <- imputed_holdout$train
@@ -15367,6 +15476,7 @@ if (isTRUE(opt$cpg_report)) {
   log_msg("")
   log_msg("================================================================================")
   log_msg("[CPG REPORT] CpG-level report requested")
+  log_msg("[CPG REPORT] Pass --cpg_report FALSE to skip this step. DMR tables and models do not need it.")
   log_msg("================================================================================")
 
   # Check if already completed (caching) - respect --force_cpg
@@ -15460,7 +15570,8 @@ if (isTRUE(opt$cpg_report)) {
             error_msg <- if (is.null(e$message) || e$message == "") conditionMessage(e) else e$message
             log_msg("[ERROR] CPG REPORT GENERATION FAILED")
             log_msg(paste("  Error:", error_msg))
-            log_msg("[HINT] This may be due to insufficient memory, missing DMR data, or plotting issues")
+            log_msg("[CPG REPORT] DMR tables and model results are already saved.")
+            log_msg("[CPG REPORT] Pass --cpg_report FALSE to skip this step.")
           }
         )
       } else {

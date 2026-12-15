@@ -2,8 +2,11 @@
 """Publication figures for MethylSense.
 
 Drawn with matplotlib from the tables the R scripts already write.
-One paper style: warm background, no gridlines, no subheadings, no summary box.
-Original code. matplotlib, numpy, pandas and scipy are the only requirements.
+--plot-style and --palette match MethylSense_theme.R, so the Python figures
+and the ggplot figures use the same frame and the same group colours.
+Hypermethylation is red. Hypomethylation is blue. A methylation percentage
+runs from blue at 0% through white at 50% to red at 100%.
+matplotlib, numpy, pandas and scipy are the only requirements.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from matplotlib.font_manager import FontProperties, fontManager
 from matplotlib.patches import Ellipse, Polygon, Rectangle
 from scipy.cluster.hierarchy import leaves_list, linkage
 from scipy.interpolate import PchipInterpolator
-from scipy.stats import gaussian_kde, kruskal, mannwhitneyu
+from scipy.stats import gaussian_kde, kruskal, mannwhitneyu, t as student_t
 
 C_BG = "#FAFAF8"
 C_PANEL = "#FFFFFF"
@@ -33,7 +36,11 @@ C_MUTED = "#5A5D64"
 C_RULE = "#222428"
 C_HYPER = "#C84B31"
 C_HYPO = "#2E6F9E"
+C_NEUTRAL = "#B7B7B2"
+C_HYPER_LIGHT = "#F9E5DF"
+C_HYPO_LIGHT = "#DFECF6"
 C_BAND = "#EFE6F5"
+C_TITLE = "#161618"
 
 GROUP_COLS = {
     "control": "#2A7B4C",
@@ -54,9 +61,50 @@ GROUP_FILLS = {
 EXTENDED = ["#2A7B4C", "#1B7F8E", "#6D288C", "#B4532A", "#3D5A80", "#8C4A6F"]
 EXTENDED_FILL = ["#D7EFE0", "#D3ECEF", "#E7D5F0", "#F6E3D4", "#D9E3F0", "#F0DCE6"]
 
-COURIER = Path("/System/Library/Fonts/Supplemental/Courier New.ttf")
-COURIER_BOLD = Path("/System/Library/Fonts/Supplemental/Courier New Bold.ttf")
+# Same hexes as METHYLSENSE_PALETTES in MethylSense_theme.R.
+PALETTES = {
+    "journal": ["#4C78A8", "#9C6A9E", "#59A5A5", "#D4A72C", "#7A8A99", "#8E6C8A", "#6B8E85", "#B07AA1"],
+    "okabe-ito": ["#0072B2", "#CC79A7", "#009E73", "#E69F00", "#56B4E9", "#D55E00", "#F0E442", "#000000"],
+    "nord": ["#5E81AC", "#B48EAD", "#8FBCBB", "#D08770", "#81A1C1", "#A3BE8C", "#EBCB8B", "#88C0D0"],
+    "viridis": ["#440154", "#46337E", "#365C8D", "#277F8E", "#1FA187", "#4AC16D", "#9FDA3A", "#FDE725"],
+    "scarus_quoyi": ["#D53288", "#FA4D60", "#CA8E3D", "#66AE36", "#00AD6C", "#0093B4", "#246CD4", "#3F459B"],
+    "balistoides_conspicillum": ["#CE9E01", "#FFE917", "#E4E400", "#A9BC17", "#87A75E", "#69A4A9", "#297CA8", "#06101B"],
+    "acanthurus_leucosternon": ["#071140", "#161D86", "#063DBE", "#0066E6", "#4392FF", "#8CBEFF", "#D0E3D7", "#FBFB53"],
+    "centropyge_loricula": ["#8F1D1E", "#BF002A", "#F75524", "#FFB710", "#DEB864", "#6A679E", "#002386", "#000000"],
+    "rhinecanthus_aculeatus": ["#FFBF0F", "#FFD800", "#F1E25B", "#B5D9AA", "#6ABCE1", "#1E8FEB", "#005CBD", "#223052"],
+    "pomacanthus_imperator": ["#04093A", "#2B1D78", "#002BC8", "#0044FF", "#A386E0", "#F3E664", "#F5FF00", "#B8980F"],
+    "hypsypops_rubicundus": ["#0C59FE", "#00C2FF", "#73E4DE", "#E7D85B", "#FFB100", "#FE7F00", "#F44B1F", "#FC0F00"],
+    "trimma_lantana": ["#4AB2B8", "#CFC062", "#F2B62B", "#F69A1C", "#F77022", "#F23324", "#CD0021", "#791214"],
+    "ostorhinchus_angustatus": ["#FBFCEB", "#EFF993", "#F1E196", "#EBB7B1", "#C17F90", "#7D4B3F", "#422803", "#291E15"],
+}
+PALETTE_ALIASES = {
+    "okabe": "okabe-ito",
+    "okabeito": "okabe-ito",
+    "viridis-discrete": "viridis",
+    "journal-blue-plum-teal": "journal",
+    "default": "methylsense",
+    "scarus": "scarus_quoyi",
+    "trigger": "balistoides_conspicillum",
+    "surgeon": "acanthurus_leucosternon",
+    "flame": "centropyge_loricula",
+    "picasso": "rhinecanthus_aculeatus",
+    "emperor": "pomacanthus_imperator",
+    "garibaldi": "hypsypops_rubicundus",
+    "trimma": "trimma_lantana",
+    "cardinalfish": "ostorhinchus_angustatus",
+}
 
+STYLES = {
+    "paper": {"page": "#FAFAF8", "panel": "#FFFFFF", "ink": "#161618", "muted": "#5A5D64", "rule": "#222428", "title": "#161618", "grid": "none", "spines": "box", "spine_lw": 0.85, "ticks": True, "legend": "bottom"},
+    "nature": {"page": "#FFFFFF", "panel": "#FFFFFF", "ink": "#111111", "muted": "#333333", "rule": "#111111", "title": "#111111", "grid": "none", "spines": "lb", "spine_lw": 0.6, "ticks": True, "legend": "bottom"},
+    "clean": {"page": "#FFFFFF", "panel": "#FFFFFF", "ink": "#263238", "muted": "#5B6573", "rule": "#263238", "title": "#263238", "grid": "y", "grid_color": "#D7DCE1", "spines": "none", "spine_lw": 0.4, "ticks": True, "legend": "bottom"},
+    "prism": {"page": "#FFFFFF", "panel": "#FFFFFF", "ink": "#000000", "muted": "#444444", "rule": "#000000", "title": "#000000", "grid": "none", "spines": "lb", "spine_lw": 1.15, "ticks": True, "tick_length": 5.0, "legend": "bottom"},
+    "bmj": {"page": "#FFFFFF", "panel": "#F3F5F7", "ink": "#222222", "muted": "#4D4D4D", "rule": "#222222", "title": "#006AB3", "grid": "y", "grid_color": "#FFFFFF", "spines": "none", "spine_lw": 0.4, "ticks": False, "legend": "bottom"},
+    "minimal": {"page": "#FFFFFF", "panel": "#FFFFFF", "ink": "#222222", "muted": "#666666", "rule": "#777777", "title": "#222222", "grid": "none", "spines": "none", "spine_lw": 0.35, "ticks": False, "legend": "none"},
+}
+LOOK = dict(STYLES["nature"])
+ASSIGNED = {}
+ACTIVE_PALETTE = "methylsense"
 
 def _fp(path, family, size):
     if path is not None and Path(path).exists():
@@ -68,10 +116,6 @@ def fonts():
     dejavu = Path(mpl.__file__).resolve().parent / "mpl-data" / "fonts" / "ttf" / "DejaVuSans.ttf"
     bold = dejavu.with_name("DejaVuSans-Bold.ttf")
     italic = dejavu.with_name("DejaVuSans-Oblique.ttf")
-    if COURIER.exists():
-        fontManager.addfont(str(COURIER))
-    if COURIER_BOLD.exists():
-        fontManager.addfont(str(COURIER_BOLD))
     mpl.rcParams.update({
         "figure.facecolor": C_BG,
         "savefig.facecolor": C_BG,
@@ -90,27 +134,114 @@ def fonts():
         "sans": _fp(dejavu, "DejaVu Sans", 8.6),
         "sans_b": _fp(bold, "DejaVu Sans", 8.6),
         "italic": _fp(italic, "DejaVu Sans", 8.0),
-        "mono": _fp(COURIER, "Courier New", 7.6),
-        "mono_b": _fp(COURIER_BOLD, "Courier New", 8.2),
-        "tick": _fp(COURIER, "Courier New", 7.4),
-        "tiny": _fp(COURIER, "Courier New", 6.8),
+        "mono": _fp(dejavu, "DejaVu Sans", 7.6),
+        "mono_b": _fp(bold, "DejaVu Sans", 8.2),
+        "tick": _fp(dejavu, "DejaVu Sans", 8.0),
+        "tiny": _fp(dejavu, "DejaVu Sans", 7.2),
     }
 
 
+def _norm_style(style):
+    key = str(style or "nature").strip().lower().replace("_", "-")
+    aliases = {
+        "readme": "paper",
+        "publication": "paper",
+        "nature-style": "nature",
+        "clean-journal": "clean",
+        "graphpad": "prism",
+        "graphpad-prism-like": "prism",
+        "prism-like": "prism",
+        "bmj-style": "bmj",
+        "minimal-style": "minimal",
+    }
+    key = aliases.get(key, key)
+    return key if key in STYLES else "nature"
+
+
+def _norm_palette(name):
+    raw = str(name or "methylsense").strip()
+    key = raw.lower().replace("_", "-").replace(" ", "-")
+    key_us = raw.lower().replace("-", "_").replace(" ", "_")
+    if key in PALETTE_ALIASES:
+        return PALETTE_ALIASES[key]
+    if key_us in PALETTE_ALIASES:
+        return PALETTE_ALIASES[key_us]
+    if key in ("methylsense",) or key_us == "methylsense":
+        return "methylsense"
+    if key_us in PALETTES:
+        return key_us
+    if key in PALETTES:
+        return key
+    return "methylsense"
+
+
+def _lighten(hex_color, amount=0.72):
+    text = str(hex_color).lstrip("#")
+    if len(text) >= 8:
+        text = text[:6]
+    red, green, blue = int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16)
+
+    def mix(channel):
+        return int(round(channel * (1 - amount) + 255 * amount))
+
+    return "#{:02X}{:02X}{:02X}".format(mix(red), mix(green), mix(blue))
+
+
+def apply_look(style="nature", palette="methylsense", groups="", group_colors=""):
+    """Use the same frame and group colours as the ggplot figures."""
+    global C_BG, C_PANEL, C_INK, C_MUTED, C_RULE, C_TITLE, LOOK, ASSIGNED, ACTIVE_PALETTE
+    LOOK = dict(STYLES[_norm_style(style)])
+    C_BG = LOOK["page"]
+    C_PANEL = LOOK["panel"]
+    C_INK = LOOK["ink"]
+    C_MUTED = LOOK["muted"]
+    C_RULE = LOOK["rule"]
+    C_TITLE = LOOK["title"]
+    ACTIVE_PALETTE = _norm_palette(palette)
+    ASSIGNED = {}
+    names = [part.strip() for part in str(groups or "").split(",") if part.strip()]
+    colours = [part.strip() for part in str(group_colors or "").split(",") if part.strip()]
+    if names and len(colours) >= len(names):
+        for name, colour in zip(names, colours):
+            ASSIGNED[name] = colour
+            ASSIGNED[name.lower()] = colour
+
+
+def methylation_cmap():
+    """0% hypomethylation is blue, 50% is white, 100% hypermethylation is red."""
+    cmap = mpl.colors.LinearSegmentedColormap.from_list("meth", [C_HYPO, "#FFFFFF", C_HYPER])
+    cmap.set_bad("#E4E1DA")
+    return cmap
+
+
 def group_color(name, index=0):
-    key = str(name).strip().lower()
-    for token, col in GROUP_COLS.items():
-        if token in key:
-            return col
-    return EXTENDED[index % len(EXTENDED)]
+    key = str(name).strip()
+    if key in ASSIGNED:
+        return ASSIGNED[key]
+    if key.lower() in ASSIGNED:
+        return ASSIGNED[key.lower()]
+    if ACTIVE_PALETTE == "methylsense":
+        low = key.lower()
+        for token, col in GROUP_COLS.items():
+            if token in low:
+                ASSIGNED[key] = col
+                return col
+        col = EXTENDED[index % len(EXTENDED)]
+    else:
+        colours = PALETTES[ACTIVE_PALETTE]
+        col = colours[index % len(colours)]
+    ASSIGNED[key] = col
+    return col
 
 
 def group_fill(name, index=0):
-    key = str(name).strip().lower()
-    for token, col in GROUP_FILLS.items():
-        if token in key:
-            return col
-    return EXTENDED_FILL[index % len(EXTENDED_FILL)]
+    if ACTIVE_PALETTE == "methylsense":
+        key = str(name).strip().lower()
+        for token, col in GROUP_FILLS.items():
+            if token in key:
+                return col
+        return EXTENDED_FILL[index % len(EXTENDED_FILL)]
+    return _lighten(group_color(name, index))
 
 
 def ordered_groups(names):
@@ -127,41 +258,60 @@ def ordered_groups(names):
 
 
 def style_ax(ax, fnt, box=True):
-    ax.set_facecolor(C_PANEL)
+    ax.set_facecolor(LOOK["panel"])
     ax.grid(False)
-    if box:
+    grid = LOOK.get("grid", "none")
+    grid_color = LOOK.get("grid_color", "#D7DCE1")
+    if grid in ("y", "both"):
+        ax.yaxis.grid(True, color=grid_color, linewidth=0.7)
+        ax.set_axisbelow(True)
+    if grid == "both":
+        ax.xaxis.grid(True, color=grid_color, linewidth=0.7)
+    mode = LOOK.get("spines", "box")
+    if mode == "none":
         for spine in ax.spines.values():
-            spine.set_visible(True)
-            spine.set_color(C_RULE)
-            spine.set_linewidth(0.85)
-    else:
+            spine.set_visible(False)
+    elif mode == "lb" or not box:
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
-        ax.spines["left"].set_color(C_RULE)
-        ax.spines["bottom"].set_color(C_RULE)
-    ax.tick_params(colors=C_INK, width=0.75, length=3.2, pad=2)
+        for name in ("left", "bottom"):
+            ax.spines[name].set_visible(True)
+            ax.spines[name].set_color(LOOK["rule"])
+            ax.spines[name].set_linewidth(LOOK["spine_lw"])
+    else:
+        for spine in ax.spines.values():
+            spine.set_visible(True)
+            spine.set_color(LOOK["rule"])
+            spine.set_linewidth(LOOK["spine_lw"])
+    length = 0 if not LOOK.get("ticks", True) else LOOK.get("tick_length", 3.2)
+    ax.tick_params(colors=LOOK["ink"], width=0.75, length=length, pad=3.5)
     for lab in ax.get_xticklabels() + ax.get_yticklabels():
         lab.set_fontproperties(fnt["tick"])
-        lab.set_color(C_INK)
+        lab.set_color(LOOK["ink"])
 
 
 def save_fig(fig, path, dpi):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=dpi)
+    fig.savefig(path, dpi=dpi, bbox_inches="tight", pad_inches=0.20, facecolor=fig.get_facecolor())
     plt.close(fig)
     return path
 
 
 def title(fig, fnt, text, x=0.055, y=0.975):
-    fig.text(x, y, text, fontproperties=fnt["title"], ha="left", va="top", color=C_INK)
+    fig.text(x, y, text, fontproperties=fnt["title"], ha="left", va="top", color=C_TITLE)
 
 
-def legend(fig, handles, anchor=(0.5, 0.90), ncol=4):
+def legend(fig, handles, anchor=(0.5, 0.90), ncol=4, size=8.4, y=None):
+    if not handles or LOOK.get("legend") == "none":
+        return
+    # y is the top of the legend in figure coordinates. The default sits just
+    # under the axes. Callers that need it closer pass a larger y.
     fig.legend(
-        handles=handles, loc="upper center", bbox_to_anchor=anchor,
-        ncol=ncol, frameon=False, prop=_fp(None, "DejaVu Sans", 8.4),
-        handlelength=1.6, columnspacing=1.15,
+        handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.02 if y is None else y),
+        bbox_transform=fig.transFigure, ncol=max(1, min(ncol, len(handles))),
+        frameon=False, prop=_fp(None, "DejaVu Sans", size),
+        handlelength=1.8, columnspacing=1.15,
     )
 
 
@@ -205,15 +355,59 @@ def metrics(actual, predicted, groups):
     return acc, float(np.nanmean(se)), float(np.nanmean(sp))
 
 
-def metric_label(df, groups):
+def _fmt_pct(point):
+    shown = 100.0 * float(point)
+    nearest = round(shown)
+    if abs(shown - nearest) < 0.05:
+        return f"{int(nearest)}%"
+    return f"{shown:.1f}%"
+
+
+def _fmt_ci(point, lo, hi):
+    low, high = round(100 * lo), round(100 * hi)
+    text = _fmt_pct(point)
+    if low == high:
+        return text
+    return f"{text} ({low}–{high})"
+
+
+def metric_intervals(df, groups):
+    """Pooled accuracy, sensitivity and specificity, with a 95% interval.
+
+    The point is every call counted once, which is the count printed on the plot.
+    When the folds differ, the interval is a t interval of the fold means.
+    A single test set, or folds that all agree, uses a bootstrap of the calls.
+    """
+    actual = df["actual"].astype(str).to_numpy()
+    predicted = df["predicted"].astype(str).to_numpy()
+    pooled = np.asarray(metrics(actual, predicted, groups), dtype=float)
     keys = [c for c in ("cv_repeat", "fold_num") if c in df.columns]
-    if keys:
+    if keys and df.groupby(keys).ngroups > 1:
         rows = [metrics(sub["actual"], sub["predicted"], groups) for _, sub in df.groupby(keys)]
-        arr = np.array(rows, dtype=float)
-        mean, sd = arr.mean(0), arr.std(0, ddof=1 if len(rows) > 1 else 0)
-        return f"Accuracy {100 * mean[0]:.0f} ± {100 * sd[0]:.0f}%\nSe {100 * mean[1]:.0f} ± {100 * sd[1]:.0f}%,  Sp {100 * mean[2]:.0f} ± {100 * sd[2]:.0f}%"
-    acc, se, sp = metrics(df["actual"], df["predicted"], groups)
-    return f"Accuracy {100 * acc:.0f}%\nSe {100 * se:.0f}%,  Sp {100 * sp:.0f}%"
+        arr = np.asarray(rows, dtype=float)
+        n_folds = arr.shape[0]
+        mean = arr.mean(0)
+        spread = arr.std(0, ddof=1) if n_folds > 1 else np.zeros(3)
+        if n_folds >= 2 and np.any(spread > 1e-8):
+            half = float(student_t.ppf(0.975, n_folds - 1)) * spread / np.sqrt(n_folds)
+            return pooled, np.clip(mean - half, 0, 1), np.clip(mean + half, 0, 1)
+    n = len(actual)
+    if n < 2:
+        return pooled, pooled.copy(), pooled.copy()
+    rng = np.random.default_rng(15)
+    draws = np.empty((2000, 3), dtype=float)
+    for i in range(2000):
+        idx = rng.integers(0, n, n)
+        draws[i] = metrics(actual[idx], predicted[idx], groups)
+    return pooled, np.nanpercentile(draws, 2.5, axis=0), np.nanpercentile(draws, 97.5, axis=0)
+
+
+def metric_label(df, groups):
+    point, lo, hi = metric_intervals(df, groups)
+    return (
+        f"Acc {_fmt_ci(point[0], lo[0], hi[0])}\n"
+        f"Se {_fmt_ci(point[1], lo[1], hi[1])}   Sp {_fmt_ci(point[2], lo[2], hi[2])}"
+    )
 
 
 def roc_points(labels, scores):
@@ -339,26 +533,25 @@ def plot_cpg_locus(cpg_tsv, out, dmr_number, gtf, sheet, bed_dir, dpi, fnt):
     fig = plt.figure(figsize=(10.4, 9.6 if loaded is not None else 7.0), dpi=dpi, facecolor=C_BG)
     title(fig, fnt, f"CpG methylation at chr{chrom}:{reg_start:,}–{reg_end:,}", y=0.986)
     handles = [
-        mpl.lines.Line2D([0], [0], color=group_color(g, i), lw=2.1, marker="o", ms=4.2,
+        mpl.lines.Line2D([0], [0], color=group_color(g, i), lw=2.8, marker="o", ms=8.5,
                          markeredgecolor="white", label=g)
         for i, g in enumerate(groups)
     ]
-    legend(fig, handles, anchor=(0.74, 0.978), ncol=len(groups))
 
     left, right = 0.145, 0.885
     width = right - left
     if loaded is not None:
-        ax_gene = fig.add_axes([left, 0.745, width, 0.160])
-        ax_fan = fig.add_axes([left, 0.688, width, 0.052])
-        ax_heat = fig.add_axes([left, 0.480, width, 0.198])
-        ax_mean = fig.add_axes([left, 0.262, width, 0.198])
-        ax_diff = fig.add_axes([left, 0.082, width, 0.155])
+        ax_gene = fig.add_axes([left, 0.770, width, 0.145])
+        ax_fan = fig.add_axes([left, 0.718, width, 0.045])
+        ax_heat = fig.add_axes([left, 0.520, width, 0.185])
+        ax_mean = fig.add_axes([left, 0.315, width, 0.185])
+        ax_diff = fig.add_axes([left, 0.175, width, 0.122])
     else:
-        ax_gene = fig.add_axes([left, 0.635, width, 0.225])
-        ax_fan = fig.add_axes([left, 0.570, width, 0.060])
+        ax_gene = fig.add_axes([left, 0.660, width, 0.210])
+        ax_fan = fig.add_axes([left, 0.598, width, 0.050])
         ax_heat = None
-        ax_mean = fig.add_axes([left, 0.295, width, 0.245])
-        ax_diff = fig.add_axes([left, 0.085, width, 0.185])
+        ax_mean = fig.add_axes([left, 0.330, width, 0.225])
+        ax_diff = fig.add_axes([left, 0.175, width, 0.135])
 
     span = reg_end - reg_start
     n_rows = max(len(genes), 1)
@@ -434,14 +627,15 @@ def plot_cpg_locus(cpg_tsv, out, dmr_number, gtf, sheet, bed_dir, dpi, fnt):
         aligned = np.full((mat.shape[0], n), np.nan)
         for j, genomic in enumerate(pos):
             genomic = pd.to_numeric(genomic, errors="coerce")
-            if not np.isfinite(genomic):
+            if not np.isfinite(genomic) or positions.size == 0:
                 continue
-            hit = np.where(np.isclose(positions, float(genomic), rtol=0, atol=0.51, equal_nan=False))[0]
-            if hit.size:
-                aligned[:, j] = mat[:, hit[0]]
+            # The CpG report stores 1-based starts. bedMethyl coordinates are 0-based.
+            delta = np.abs(positions - float(genomic))
+            nearest = int(np.argmin(delta))
+            if delta[nearest] <= 1.0:
+                aligned[:, j] = mat[:, nearest]
         mat = aligned
-        cmap = mpl.colors.LinearSegmentedColormap.from_list("meth", ["#F4F6F8", "#C8DCEB", "#6BA3C7", "#326B96", "#1A365D"])
-        cmap.set_bad("#F4F6F8")
+        cmap = methylation_cmap()
         image = ax_heat.imshow(np.ma.masked_invalid(mat), aspect="auto", cmap=cmap, vmin=0, vmax=100, extent=[0, n, len(meta), 0], interpolation="nearest", zorder=2)
         for boundary in range(1, n):
             ax_heat.axvline(boundary, color="white", lw=0.7, zorder=3)
@@ -459,14 +653,14 @@ def plot_cpg_locus(cpg_tsv, out, dmr_number, gtf, sheet, bed_dir, dpi, fnt):
         for spine in ax_heat.spines.values():
             spine.set_color(C_RULE)
             spine.set_linewidth(0.85)
-        cax = fig.add_axes([right + 0.012, 0.505, 0.012, 0.15])
+        cax = fig.add_axes([right + 0.006, 0.540, 0.014, 0.15])
         bar = fig.colorbar(image, cax=cax)
         bar.outline.set_linewidth(0.6)
         bar.set_ticks([0, 50, 100])
         bar.ax.tick_params(labelsize=6.5, length=2)
         for lab in bar.ax.get_yticklabels():
             lab.set_fontproperties(fnt["tiny"])
-        bar.set_label("%", fontproperties=fnt["tiny"], color=C_MUTED)
+        bar.set_label("Methylation (%)", fontproperties=fnt["tiny"], color=C_MUTED)
 
     style_ax(ax_mean, fnt)
     style_ax(ax_diff, fnt)
@@ -505,50 +699,97 @@ def plot_cpg_locus(cpg_tsv, out, dmr_number, gtf, sheet, bed_dir, dpi, fnt):
     ax_diff.set_ylabel("Difference (%)", fontproperties=fnt["sans_b"])
     ax_diff.set_xticks(x)
     ax_diff.set_xticklabels([f"CpG {i + 1}" for i in range(n)], fontproperties=fnt["tick"])
-    return save_fig(fig, out, dpi)
+    if LOOK.get("legend") != "none":
+        ax_diff.legend(
+            handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.26),
+            ncol=max(1, min(len(groups), len(handles))), frameon=False,
+            prop=_fp(None, "DejaVu Sans", 13.5),
+            handlelength=2.0, columnspacing=1.4, borderaxespad=0.0,
+        )
+    path = Path(out)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=dpi, bbox_inches="tight", pad_inches=0.10, facecolor=fig.get_facecolor())
+    plt.close(fig)
+    return path
 
 
 def plot_confusion(frames, out, dpi, fnt, figure_title="Confusion matrices"):
+    """One row of jittered confusion grids, with accuracy, sensitivity and specificity intervals."""
     groups = ordered_groups(pd.concat([df["actual"] for df in frames.values()]).astype(str).unique())
-    fig, axes = plt.subplots(1, len(frames), figsize=(3.9 * len(frames), 4.95), dpi=dpi, facecolor=C_BG)
-    if len(frames) == 1:
+    n_g = len(groups)
+    n_panels = len(frames)
+    fig, axes = plt.subplots(
+        1, n_panels, figsize=(4.05 * n_panels, 4.55), dpi=dpi, facecolor=C_BG,
+    )
+    if n_panels == 1:
         axes = [axes]
-    fig.subplots_adjust(left=0.09, right=0.98, top=0.77, bottom=0.23, wspace=0.14)
-    title(fig, fnt, figure_title, x=0.09, y=0.965)
-    cmap = mpl.colors.LinearSegmentedColormap.from_list("share", ["#F7F4F8", "#6D288C"])
-    image = None
+    fig.subplots_adjust(left=0.07, right=0.98, top=0.80, bottom=0.16, wspace=0.28)
+    title(fig, fnt, figure_title, x=0.07, y=0.99)
+    rng = np.random.default_rng(7)
+    off = "#F4F7FA"
+    on = "#D9E8F4"
     for ax, (name, df) in zip(axes, frames.items()):
-        actual = df["actual"].astype(str)
-        predicted = df["predicted"].astype(str)
-        counts = np.zeros((len(groups), len(groups)))
-        for i, ag in enumerate(groups):
-            for j, pg in enumerate(groups):
-                counts[i, j] = np.sum((actual == ag) & (predicted == pg))
-        share = counts / np.maximum(counts.sum(1, keepdims=True), 1)
-        image = ax.imshow(share, cmap=cmap, vmin=0, vmax=1, origin="upper")
-        for i in range(len(groups)):
-            for j in range(len(groups)):
-                ax.text(j, i, f"{int(counts[i, j])}\n{100 * share[i, j]:.0f}%", ha="center", va="center",
-                        color="white" if share[i, j] > 0.55 else C_INK, fontproperties=fnt["mono"], fontsize=7.6)
-        ax.set_xticks(range(len(groups)))
-        ax.set_yticks(range(len(groups)))
-        ax.set_xticklabels(groups, fontproperties=fnt["tick"], rotation=30, ha="right")
-        ax.set_yticklabels(groups if ax is axes[0] else [], fontproperties=fnt["tick"])
-        style_ax(ax, fnt)
-        if ax is not axes[0]:
-            ax.tick_params(axis="y", left=False)
-        ax.set_xlabel("Predicted", fontproperties=fnt["sans_b"], labelpad=4)
-        ax.set_ylabel("Actual" if ax is axes[0] else "", fontproperties=fnt["sans_b"])
-        ax.set_title(f"{name}\n{metric_label(df, groups)}", fontproperties=fnt["sans"], fontsize=8.0, color=C_INK, pad=6)
-    if image is not None:
-        cax = fig.add_axes([0.33, 0.068, 0.34, 0.024])
-        bar = fig.colorbar(image, cax=cax, orientation="horizontal")
-        bar.outline.set_linewidth(0.6)
-        bar.set_ticks([0, 0.5, 1])
-        bar.set_ticklabels(["0%", "50%", "100%"])
-        for lab in bar.ax.get_xticklabels():
-            lab.set_fontproperties(fnt["tiny"])
-        bar.set_label("Share of actual group", fontproperties=fnt["tiny"], color=C_MUTED)
+        actual = df["actual"].astype(str).to_numpy()
+        predicted = df["predicted"].astype(str).to_numpy()
+        idx = {g: i for i, g in enumerate(groups)}
+        ax.set_facecolor(C_BG)
+        ax.set_xlim(-0.55, n_g - 0.45)
+        ax.set_ylim(-0.55, n_g - 0.45)
+        for ai in range(n_g):
+            for pi in range(n_g):
+                ax.add_patch(Rectangle(
+                    (ai - 0.46, pi - 0.46), 0.92, 0.92,
+                    facecolor=on if ai == pi else off, edgecolor="white", lw=1.4, zorder=0,
+                ))
+        ax.plot(
+            [-0.5, n_g - 0.5], [-0.5, n_g - 0.5],
+            ls=(0, (4, 2.5)), color="#9AA3AD", lw=1.05, zorder=1,
+        )
+        xs, ys, cols = [], [], []
+        for a, p in zip(actual, predicted):
+            if a not in idx or p not in idx:
+                continue
+            xs.append(idx[a] + float(rng.uniform(-0.20, 0.20)))
+            ys.append(idx[p] + float(rng.uniform(-0.20, 0.20)))
+            cols.append(group_color(a))
+        ax.scatter(xs, ys, s=28, c=cols, edgecolor="white", linewidth=0.45, zorder=3, alpha=0.92)
+        for ai, ag in enumerate(groups):
+            for pi, pg in enumerate(groups):
+                count = int(np.sum((actual == ag) & (predicted == pg)))
+                on_diag = ai == pi
+                ax.text(
+                    ai + 0.30, pi + 0.30, str(count),
+                    ha="center", va="center", zorder=4,
+                    color="#006AB3" if on_diag else C_INK,
+                    fontproperties=fnt["sans_b"], fontsize=11 if on_diag else 9,
+                )
+        point, lo, hi = metric_intervals(df, groups)
+        ax.text(0.5, 1.095, name, transform=ax.transAxes, ha="center", va="bottom",
+                fontproperties=fnt["sans_b"], fontsize=10, color=C_TITLE, clip_on=False)
+        ax.text(0.5, 1.042, f"Acc {_fmt_ci(point[0], lo[0], hi[0])}", transform=ax.transAxes,
+                ha="center", va="bottom", fontproperties=fnt["sans"], fontsize=8.0, color=C_INK, clip_on=False)
+        ax.text(
+            0.5, 1.002,
+            f"Se {_fmt_ci(point[1], lo[1], hi[1])}    Sp {_fmt_ci(point[2], lo[2], hi[2])}",
+            transform=ax.transAxes, ha="center", va="bottom",
+            fontproperties=fnt["sans"], fontsize=8.0, color=C_INK, clip_on=False,
+        )
+        ax.set_xticks(range(n_g))
+        ax.set_yticks(range(n_g))
+        ax.set_xticklabels(groups, fontproperties=fnt["tick"], rotation=28, ha="right")
+        ax.set_yticklabels(groups, fontproperties=fnt["tick"])
+        ax.set_xlabel("Actual group", fontproperties=fnt["sans_b"], labelpad=6)
+        ax.set_ylabel("Predicted group" if ax is axes[0] else "", fontproperties=fnt["sans_b"])
+        ax.tick_params(length=0, pad=4)
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+        ax.set_aspect("equal", adjustable="box")
+    handles = [
+        mpl.lines.Line2D([0], [0], marker="o", color="none", markerfacecolor=group_color(g, i),
+                         markeredgecolor="white", markersize=8, label=g)
+        for i, g in enumerate(groups)
+    ]
+    legend(fig, handles, ncol=len(groups), size=10.5, y=0.045)
     return save_fig(fig, out, dpi)
 
 
@@ -664,8 +905,7 @@ def plot_heatmap(matrix, details, out, dpi, fnt):
     fig, ax = plt.subplots(figsize=(7.4, fig_h), dpi=dpi, facecolor=C_BG)
     fig.subplots_adjust(left=0.26, right=0.85, top=0.90, bottom=0.11)
     title(fig, fnt, "Marker methylation", y=0.975)
-    cmap = mpl.colors.LinearSegmentedColormap.from_list("meth", ["#F4F6F8", "#D5E4D8", "#7FB089", "#2A7B4C", "#143D28"])
-    cmap.set_bad("#FFFFFF")
+    cmap = methylation_cmap()
     image = ax.imshow(np.ma.masked_invalid(values), aspect="auto", cmap=cmap, vmin=0, vmax=100, interpolation="nearest")
     ax.set_xticks(range(len(dmr_cols)))
     ax.set_xticklabels(dmr_cols, fontproperties=fnt["tick"])
@@ -796,6 +1036,114 @@ def _stars(a, b):
     return "ns"
 
 
+def _bh(pvals):
+    p = np.asarray(pvals, dtype=float)
+    n = len(p)
+    order = np.argsort(p)
+    ranked = p[order]
+    adj = np.empty(n)
+    running = 1.0
+    for i in range(n - 1, -1, -1):
+        running = min(running, ranked[i] * n / (i + 1))
+        adj[i] = running
+    out = np.empty(n)
+    out[order] = np.clip(adj, 0, 1)
+    return out
+
+
+def plot_group_markers(matrix, details, out, dpi, fnt):
+    """Mean methylation across every marker in the classifier, one violin per group."""
+    dmr_cols = [c for c in matrix.columns if str(c).startswith("DMR_")]
+    if not dmr_cols:
+        return None
+    if details is not None and "DMR_ID" in details.columns:
+        ordered = [c for c in details["DMR_ID"].astype(str) if c in dmr_cols]
+        if ordered:
+            dmr_cols = ordered
+    groups = ordered_groups(matrix["Group"].astype(str))
+    sample_mean = matrix[dmr_cols].mean(axis=1)
+    fig, ax = plt.subplots(figsize=(7.2, 5.5), dpi=dpi, facecolor=C_BG)
+    fig.subplots_adjust(left=0.14, right=0.97, top=0.84, bottom=0.16)
+    title(fig, fnt, "Mean methylation across the classifier markers", x=0.14, y=0.97)
+    rng = np.random.default_rng(11)
+    series = []
+    y_hi = -np.inf
+    y_lo = np.inf
+    kde_lo = np.inf
+    kde_hi = -np.inf
+    for i, g in enumerate(groups):
+        vals = sample_mean.loc[matrix["Group"].astype(str) == g].to_numpy(dtype=float)
+        vals = vals[np.isfinite(vals)]
+        series.append(vals)
+        if vals.size == 0:
+            continue
+        col, fill = group_color(g, i), group_fill(g, i)
+        span = max(float(np.ptp(vals)), 4.0)
+        grid = np.linspace(float(vals.min()) - 0.35 * span, float(vals.max()) + 0.35 * span, 180)
+        dens = kde_curve(vals, grid)
+        if dens.max() > 0:
+            shown = dens >= 0.04 * dens.max()
+            dens = np.where(shown, 0.36 * dens / dens.max(), 0.0)
+            ax.fill_betweenx(grid, i - dens, i + dens, facecolor=fill, edgecolor=col, lw=1.15, alpha=0.95, zorder=2)
+            if shown.any():
+                kde_lo = min(kde_lo, float(grid[shown].min()))
+                kde_hi = max(kde_hi, float(grid[shown].max()))
+        jitter = rng.uniform(-0.07, 0.07, len(vals))
+        ax.scatter(i + jitter, vals, s=36, color=col, edgecolor="white", linewidth=0.5, zorder=3, alpha=0.95)
+        mean = float(np.mean(vals))
+        sem = float(np.std(vals, ddof=1) / np.sqrt(len(vals))) if len(vals) > 1 else 0.0
+        ax.plot([i, i], [mean - 1.96 * sem, mean + 1.96 * sem], color=col, lw=1.45, zorder=4, solid_capstyle="round")
+        ax.scatter([i], [mean], s=58, marker="D", color=col, edgecolor="white", linewidth=0.7, zorder=5)
+        y_hi = max(y_hi, float(np.max(vals)))
+        y_lo = min(y_lo, float(np.min(vals)))
+    pairs = []
+    kw_note = None
+    if len(series) >= 2 and all(len(s) > 0 for s in series):
+        kw_p = float(kruskal(*series).pvalue)
+        kw_note = f"Kruskal–Wallis P = {kw_p:.3g}"
+        raw = []
+        which = []
+        for a in range(len(series)):
+            for b in range(a + 1, len(series)):
+                raw.append(float(mannwhitneyu(series[a], series[b], alternative="two-sided").pvalue))
+                which.append((a, b))
+        fdr = _bh(raw)
+        span = max(y_hi - y_lo, 8.0)
+        level = 0
+        for (a, b), q in zip(which, fdr):
+            if q >= 0.05:
+                continue
+            yb = y_hi + (0.12 + 0.16 * level) * span
+            ax.plot([a, a, b, b], [yb - 0.035 * span, yb, yb, yb - 0.035 * span], color=C_INK, lw=0.9)
+            ax.text(
+                (a + b) / 2, yb + 0.012 * span, f"FDR = {q:.3f}",
+                fontproperties=fnt["sans"], fontsize=8.0, ha="center", va="bottom", color=C_INK,
+            )
+            level += 1
+            pairs.append(yb)
+    head = max(pairs) if pairs else y_hi
+    if np.isfinite(kde_hi):
+        head = max(head, kde_hi)
+        y_lo = min(y_lo, kde_lo)
+    pad = max(head - y_lo, 8.0)
+    ax.set_ylim(y_lo - 0.14 * pad, head + 0.18 * pad)
+    ax.set_xlim(-0.62, len(groups) - 0.38)
+    ax.set_xticks(range(len(groups)))
+    ax.set_xticklabels(
+        [f"{g}\n(n = {len(series[i])})" for i, g in enumerate(groups)],
+        fontproperties=fnt["sans"], fontsize=9,
+    )
+    ax.set_ylabel("Mean classifier-DMR methylation (%)", fontproperties=fnt["sans_b"])
+    if kw_note:
+        ax.text(
+            1.0, 1.04, kw_note, transform=ax.transAxes, ha="right", va="bottom",
+            fontproperties=fnt["sans"], fontsize=9, color=C_MUTED, clip_on=False,
+        )
+    ax.tick_params(length=0, pad=4)
+    style_ax(ax, fnt)
+    return save_fig(fig, out, dpi)
+
+
 def plot_ridges(matrix, details, out, dpi, fnt):
     dmr_cols = [c for c in matrix.columns if str(c).startswith("DMR_")]
     groups = ordered_groups(matrix["Group"].astype(str))
@@ -887,7 +1235,7 @@ def plot_embedding(x, y, groups, xlabel, ylabel, out, dpi, fnt, figure_title):
         handles.append(mpl.lines.Line2D([0], [0], marker="o", color="none", markerfacecolor=col, markeredgecolor="white", markersize=7, label=name))
     ax.set_xlabel(xlabel, fontproperties=fnt["sans_b"])
     ax.set_ylabel(ylabel, fontproperties=fnt["sans_b"])
-    fig.legend(handles=handles, loc="center left", bbox_to_anchor=(0.78, 0.92), frameon=False, prop=fnt["sans"])
+    legend(fig, handles, ncol=max(1, len(names)))
     return save_fig(fig, out, dpi)
 
 
@@ -958,7 +1306,7 @@ def plot_volcano(dmrs, out, dpi, fnt, q_cut=0.05, hyper_cut=5.0, hypo_cut=-5.0, 
     fig, ax = plt.subplots(figsize=(6.5, 4.8), dpi=dpi, facecolor=C_BG)
     fig.subplots_adjust(left=0.12, right=0.97, top=0.88, bottom=0.13)
     title(fig, fnt, "Methylation difference and significance", y=0.97)
-    ax.scatter(effect[~sig], y[~sig], s=10, color="#B7B7B2", linewidths=0, alpha=0.8, zorder=2)
+    ax.scatter(effect[~sig], y[~sig], s=10, color=C_NEUTRAL, linewidths=0, alpha=0.8, zorder=2)
     hyper = sig & (effect >= 0)
     hypo = sig & (effect < 0)
     ax.scatter(effect[hyper], y[hyper], s=18, color=C_HYPER, linewidths=0, zorder=3)
@@ -981,11 +1329,11 @@ def plot_volcano(dmrs, out, dpi, fnt, q_cut=0.05, hyper_cut=5.0, hypo_cut=-5.0, 
     ax.set_ylabel("-log10 FDR", fontproperties=fnt["sans_b"])
     style_ax(ax, fnt, box=False)
     handles = [
-        mpl.lines.Line2D([0], [0], marker="o", color="none", markerfacecolor="#B7B7B2", markersize=5, label="Other"),
+        mpl.lines.Line2D([0], [0], marker="o", color="none", markerfacecolor=C_NEUTRAL, markersize=5, label="Other"),
         mpl.lines.Line2D([0], [0], marker="o", color="none", markerfacecolor=C_HYPER, markersize=6, label="Hypermethylated"),
         mpl.lines.Line2D([0], [0], marker="o", color="none", markerfacecolor=C_HYPO, markersize=6, label="Hypomethylated"),
     ]
-    ax.legend(handles=handles, frameon=False, prop=fnt["sans"], loc="upper left")
+    legend(fig, handles, ncol=3)
     return save_fig(fig, out, dpi)
 
 
@@ -995,7 +1343,7 @@ def plot_stability_bars(stability, out, dpi, fnt):
     fig.subplots_adjust(left=0.16, right=0.96, top=0.88, bottom=0.13)
     title(fig, fnt, "Bootstrap selection frequency", y=0.97)
     y = np.arange(len(df))
-    colours = [GROUP_COLS["infected"] if flag else "#B7B7B2" for flag in df["stable"].astype(bool)]
+    colours = [group_color("Infected", 2) if flag else C_NEUTRAL for flag in df["stable"].astype(bool)]
     ax.barh(y, df["selection_frequency"], color=colours, height=0.62)
     if "selection_frequency" in df.columns and len(df):
         ax.axvline(0.70, color=C_HYPER, lw=0.8, ls=(0, (3, 2)))
@@ -1125,8 +1473,29 @@ def infer_model_label(matrix, model_dir=None):
     return f"Classifier profile: {method} ({n} markers of {size})"
 
 
-def plot_signature(matrix, details, frames, out, dpi, fnt, model_dir=None):
-    """Three-panel model dashboard from the approved prototype (no lettered subheadings, no summary box)."""
+def _cv_panel_title(name, df):
+    """Plain name for the cross-validation panel, including how many folds were used."""
+    full = {
+        "Nested CV": "Nested cross-validation",
+        "Monte Carlo CV": "Monte Carlo cross-validation",
+        "Test set": "Held-out test set",
+    }.get(name, name)
+    if df is None:
+        return full
+    n_folds = int(df["fold_num"].nunique()) if "fold_num" in df.columns else 0
+    n_reps = int(df["cv_repeat"].nunique()) if "cv_repeat" in df.columns else 0
+    if n_folds and n_reps > 1:
+        return f"{full}, {n_reps} repeats of {n_folds} folds"
+    if n_folds:
+        word = "fold" if n_folds == 1 else "folds"
+        return f"{full}, {n_folds} {word}"
+    if n_reps > 1:
+        return f"{full}, {n_reps} repeats"
+    return full
+
+
+def plot_signature(matrix, details, frames, out, dpi, fnt, model_dir=None, focus="nested"):
+    """Three-panel model dashboard. focus is nested or monte, and that CV supplies the stats."""
     groups = ordered_groups(matrix["Group"].astype(str))
     details = details.copy()
     details["hyper"] = details["meth_difference_actual"] >= 0
@@ -1134,27 +1503,27 @@ def plot_signature(matrix, details, frames, out, dpi, fnt, model_dir=None):
     cols = details["DMR_ID"].astype(str).tolist()
     n_dmrs = len(cols)
     hyper_n = int(details["hyper"].sum())
-    nested = frames.get("Nested CV")
-    monte = frames.get("Monte Carlo CV")
-    test = frames.get("Test set")
-    if nested is None and frames:
-        nested = next(iter(frames.values()))
+    focus_name = "Monte Carlo CV" if focus == "monte" else "Nested CV"
+    chosen = frames.get(focus_name)
+    if chosen is None:
+        for fallback in ("Nested CV", "Monte Carlo CV", "Test set"):
+            if frames.get(fallback) is not None:
+                focus_name = fallback
+                chosen = frames[fallback]
+                break
 
-    fig = plt.figure(figsize=(10.8, 8.1), dpi=dpi, facecolor=C_BG)
-    fig.text(0.5, 0.975, infer_model_label(matrix, model_dir), fontproperties=fnt["title"], ha="center", va="top", color=C_INK)
+    fig = plt.figure(figsize=(10.8, 8.2), dpi=dpi, facecolor=C_BG)
+    fig.text(0.5, 0.988, infer_model_label(matrix, model_dir), fontproperties=fnt["title"], ha="center", va="top", color=C_TITLE)
     handles = [mpl.lines.Line2D([0], [0], color=group_color(g), lw=2.3, label=g) for g in groups]
     handles += [
-        mpl.patches.Patch(facecolor="#F9E5DF", edgecolor=C_HYPER, lw=0.7, label="Hypermethylated"),
-        mpl.patches.Patch(facecolor="#DFECF6", edgecolor=C_HYPO, lw=0.7, label="Hypomethylated"),
+        mpl.patches.Patch(facecolor=C_HYPER_LIGHT, edgecolor=C_HYPER, lw=0.7, label="Hypermethylated"),
+        mpl.patches.Patch(facecolor=C_HYPO_LIGHT, edgecolor=C_HYPO, lw=0.7, label="Hypomethylated"),
     ]
-    fig.legend(
-        handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.935),
-        ncol=5, frameon=False, prop=fnt["sans"], handlelength=1.6, columnspacing=1.05,
-    )
+    legend(fig, handles, ncol=min(5, len(handles)), size=9.6, y=0.062)
 
-    ax_a = fig.add_axes([0.075, 0.495, 0.875, 0.345])
-    ax_b = fig.add_axes([0.075, 0.080, 0.475, 0.280])
-    ax_c = fig.add_axes([0.630, 0.080, 0.320, 0.280])
+    ax_a = fig.add_axes([0.078, 0.585, 0.855, 0.325])
+    ax_b = fig.add_axes([0.078, 0.158, 0.450, 0.300])
+    ax_c = fig.add_axes([0.630, 0.158, 0.305, 0.300])
 
     # ---- Top: marker signature with hyper / hypo bands and tile strip ----
     style_ax(ax_a, fnt)
@@ -1165,10 +1534,10 @@ def plot_signature(matrix, details, frames, out, dpi, fnt, model_dir=None):
     y_max = max(y_hi + 5.0, 45.0)
     ax_a.set_ylim(0, y_max)
     if hyper_n:
-        ax_a.axvspan(-0.5, hyper_n - 0.5, color="#F9E5DF", alpha=0.55, zorder=0)
+        ax_a.axvspan(-0.5, hyper_n - 0.5, color=C_HYPER_LIGHT, alpha=0.55, zorder=0)
         ax_a.text((hyper_n - 1) / 2.0, y_max * 0.955, f"Hypermethylated ({hyper_n})", fontproperties=fnt["tiny"], color=C_HYPER, ha="center", va="top")
     if hyper_n < n_dmrs:
-        ax_a.axvspan(hyper_n - 0.5, n_dmrs - 0.5, color="#DFECF6", alpha=0.55, zorder=0)
+        ax_a.axvspan(hyper_n - 0.5, n_dmrs - 0.5, color=C_HYPO_LIGHT, alpha=0.55, zorder=0)
         ax_a.text(hyper_n + (n_dmrs - hyper_n - 1) / 2.0, y_max * 0.955, f"Hypomethylated ({n_dmrs - hyper_n})", fontproperties=fnt["tiny"], color=C_HYPO, ha="center", va="top")
     if 0 < hyper_n < n_dmrs:
         ax_a.axvline(hyper_n - 0.5, color=C_MUTED, lw=0.75, alpha=0.65, zorder=1)
@@ -1186,35 +1555,27 @@ def plot_signature(matrix, details, frames, out, dpi, fnt, model_dir=None):
         ax_a.scatter(x, mean, s=30, color=col, edgecolor="white", linewidth=0.7, zorder=5)
     for i, row in details.iterrows():
         bar = C_HYPER if bool(row["hyper"]) else C_HYPO
-        ax_a.add_patch(Rectangle((i - 0.48, -0.075 * y_max), 0.96, 0.045 * y_max, facecolor=bar, edgecolor="none", clip_on=False, zorder=5))
+        ax_a.add_patch(Rectangle((i - 0.48, -0.055 * y_max), 0.96, 0.030 * y_max, facecolor=bar, edgecolor="none", clip_on=False, zorder=5))
     labels = [
         f"{r.DMR_ID}\nchr{r.scaffold}:{r.start / 1e6:.1f} Mb (Δ{r.meth_difference_actual:+.1f}%)"
         for r in details.itertuples()
     ]
     ax_a.set_xticks(x)
     ax_a.set_xticklabels(labels, fontproperties=fnt["tiny"])
-    ax_a.tick_params(axis="x", pad=12)
+    ax_a.tick_params(axis="x", pad=20)
     ax_a.set_ylabel("Methylation (%)", fontproperties=fnt["sans_b"])
-    if nested is not None:
-        found = ordered_groups(nested["actual"].astype(str).unique())
-        keys = [c for c in ("cv_repeat", "fold_num") if c in nested.columns]
-        if keys:
-            rows = [metrics(sub["actual"], sub["predicted"], found) for _, sub in nested.groupby(keys)]
-            arr = np.array(rows, dtype=float)
-            mean, sd = arr.mean(0), arr.std(0, ddof=1 if len(rows) > 1 else 0)
-            head = f"Nested CV   Acc. {100 * mean[0]:.0f} ± {100 * sd[0]:.0f}%   Se {100 * mean[1]:.0f} ± {100 * sd[1]:.0f}%   Sp {100 * mean[2]:.0f} ± {100 * sd[2]:.0f}%"
-        else:
-            acc, se, sp = metrics(nested["actual"], nested["predicted"], found)
-            head = f"Nested CV   Acc. {100 * acc:.1f}%   Se {100 * se:.1f}%   Sp {100 * sp:.1f}%"
-        ax_a.text(1.0, 1.065, head, transform=ax_a.transAxes, fontproperties=fnt["mono_b"], fontsize=8.4, ha="right", va="bottom", color=C_INK)
-        bits = []
-        if monte is not None:
-            bits.append(f"MC-CV {100 * metrics(monte['actual'], monte['predicted'], found)[0]:.1f}%")
-        if test is not None:
-            bits.append(f"Test {100 * metrics(test['actual'], test['predicted'], found)[0]:.1f}% (n={len(test)})")
+    if chosen is not None:
+        found = ordered_groups(chosen["actual"].astype(str).unique())
+        point, lo, hi = metric_intervals(chosen, found)
+        head = (
+            f"{focus_name}   Acc {_fmt_ci(point[0], lo[0], hi[0])}"
+            f"   Se {_fmt_ci(point[1], lo[1], hi[1])}"
+            f"   Sp {_fmt_ci(point[2], lo[2], hi[2])}"
+        )
+        stat_font = fnt["sans"]
+        ax_a.text(1.0, 1.045, head, transform=ax_a.transAxes, fontproperties=stat_font, fontsize=8.4, ha="right", va="bottom", color=C_INK)
         counts = ", ".join(f"{g} {int((matrix['Group'].astype(str) == g).sum())}" for g in groups)
-        bits.append(f"n: {counts}")
-        ax_a.text(1.0, 1.012, "  ·  ".join(bits), transform=ax_a.transAxes, fontproperties=fnt["tiny"], ha="right", va="bottom", color=C_MUTED)
+        ax_a.text(1.0, 1.006, f"n: {counts}", transform=ax_a.transAxes, fontproperties=stat_font, fontsize=8.4, ha="right", va="bottom", color=C_MUTED)
 
     # ---- Bottom left: overlaid density ridges per marker ----
     style_ax(ax_b, fnt)
@@ -1236,33 +1597,33 @@ def plot_signature(matrix, details, frames, out, dpi, fnt, model_dir=None):
             med = float(np.nanmedian(vals))
             ax_b.plot([med, med], [base, base + 0.16], color=group_color(g), lw=1.6, zorder=4)
     ax_b.set_yticks(np.arange(n_dmrs) + 0.28)
-    ax_b.set_yticklabels(cols[::-1], fontproperties=fnt["mono_b"])
+    ax_b.set_yticklabels(cols[::-1], fontproperties=fnt["sans_b"])
     ax_b.set_xlabel("Methylation (%)", fontproperties=fnt["sans_b"])
-    ax_b.text(0.0, 1.025, "Density ridges per marker", transform=ax_b.transAxes, fontproperties=fnt["panel"], ha="left", va="bottom")
+    ax_b.text(0.0, 1.025, "Methylation at each marker", transform=ax_b.transAxes, fontproperties=fnt["panel"], ha="left", va="bottom")
 
-    # ---- Bottom right: jittered nested-CV calls ----
+    # ---- Bottom right: jittered calls from the same CV as the headline ----
     style_ax(ax_c, fnt)
-    if nested is not None:
+    if chosen is not None:
         rng = np.random.default_rng(42)
         idx_map = {g: i for i, g in enumerate(groups)}
-        found = [g for g in groups if g in set(nested["actual"].astype(str)) | set(nested["predicted"].astype(str))]
+        found = [g for g in groups if g in set(chosen["actual"].astype(str)) | set(chosen["predicted"].astype(str))]
         if not found:
             found = groups
-        x_act = np.array([idx_map.get(a, 0) for a in nested["actual"].astype(str)], dtype=float)
-        y_prd = np.array([idx_map.get(p, 0) for p in nested["predicted"].astype(str)], dtype=float)
+        x_act = np.array([idx_map.get(a, 0) for a in chosen["actual"].astype(str)], dtype=float)
+        y_prd = np.array([idx_map.get(p, 0) for p in chosen["predicted"].astype(str)], dtype=float)
         xj = x_act + rng.uniform(-0.20, 0.20, size=len(x_act))
         yj = y_prd + rng.uniform(-0.20, 0.20, size=len(y_prd))
-        pt_cols = [group_color(a) for a in nested["actual"].astype(str)]
+        pt_cols = [group_color(a) for a in chosen["actual"].astype(str)]
         n_cls = max(len(found) - 1, 1)
         ax_c.plot([-0.45, n_cls + 0.45], [-0.45, n_cls + 0.45], ls="--", color=C_HYPER, lw=1.05, alpha=0.8, zorder=1)
         ax_c.scatter(xj, yj, c=pt_cols, s=22, alpha=0.78, edgecolor="white", lw=0.4, zorder=3)
         for ai, ag in enumerate(groups):
             for pi, pg in enumerate(groups):
-                cnt = int(((nested["actual"].astype(str) == ag) & (nested["predicted"].astype(str) == pg)).sum())
+                cnt = int(((chosen["actual"].astype(str) == ag) & (chosen["predicted"].astype(str) == pg)).sum())
                 if cnt > 0:
                     ax_c.text(
                         ai + 0.32, pi - 0.32, str(cnt),
-                        fontproperties=fnt["mono_b"] if ai == pi else fnt["tiny"],
+                        fontproperties=fnt["sans_b"] if ai == pi else fnt["sans"],
                         color=C_INK if ai == pi else C_MUTED,
                         ha="right", va="bottom", zorder=4,
                     )
@@ -1272,17 +1633,18 @@ def plot_signature(matrix, details, frames, out, dpi, fnt, model_dir=None):
         ax_c.set_yticks(range(len(groups)))
         ax_c.set_xticklabels([_short_group(g) for g in groups], fontproperties=fnt["tick"])
         ax_c.set_yticklabels([_short_group(g) for g in groups], fontproperties=fnt["tick"])
-        n_correct = int((nested["actual"].astype(str) == nested["predicted"].astype(str)).sum())
-        n_total = len(nested)
-        acc = 100.0 * n_correct / max(n_total, 1)
-        ax_c.text(0.03, 0.96, f"Nested CV  {n_correct}/{n_total} ({acc:.1f}%)", transform=ax_c.transAxes, fontproperties=fnt["tiny"], color=C_MUTED, ha="left", va="top")
+        n_correct = int((chosen["actual"].astype(str) == chosen["predicted"].astype(str)).sum())
+        n_total = len(chosen)
+        acc = n_correct / max(n_total, 1)
+        ax_c.text(0.03, 0.96, f"{focus_name}  {n_correct}/{n_total} ({_fmt_pct(acc)})", transform=ax_c.transAxes, fontproperties=fnt["tiny"], color=C_MUTED, ha="left", va="top")
     ax_c.set_xlabel("Actual group", fontproperties=fnt["sans_b"])
     ax_c.set_ylabel("Predicted group", fontproperties=fnt["sans_b"])
-    ax_c.text(0.0, 1.025, "Pooled out-of-fold calls", transform=ax_c.transAxes, fontproperties=fnt["panel"], ha="left", va="bottom")
+    ax_c.text(0.0, 1.025, _cv_panel_title(focus_name, chosen), transform=ax_c.transAxes, fontproperties=fnt["panel"], ha="left", va="bottom")
     return save_fig(fig, out, dpi)
 
 
 def build_gallery(args):
+    apply_look(getattr(args, "plot_style", "nature"), getattr(args, "palette", "methylsense"), getattr(args, "groups", ""), getattr(args, "group_colors", ""))
     fnt = fonts()
     out = Path(args.out)
     run = Path(args.run)
@@ -1333,9 +1695,12 @@ def build_gallery(args):
     made.append(plot_umap(read_table(args.umap), out / "umap_methylation.png", args.dpi, fnt))
     made.append(plot_effects(details, out / "dmr_barplot.png", args.dpi, fnt))
     made.append(plot_raincloud(matrix, out / "group_methylation_summary.png", args.dpi, fnt))
+    made.append(plot_group_markers(matrix, details, out / "group_methylation_markers.png", args.dpi, fnt))
     made.append(plot_heatmap(matrix, details, out / "methylation_heatmap.png", args.dpi, fnt))
     made.append(plot_ridges(matrix, details, out / "ridge_methylation.png", args.dpi, fnt))
-    made.append(plot_signature(matrix, details, frames, out / "model_signature.png", args.dpi, fnt, model_dir=model))
+    made.append(plot_signature(matrix, details, frames, out / "model_signature.png", args.dpi, fnt, model_dir=model, focus="nested"))
+    if frames.get("Monte Carlo CV") is not None:
+        made.append(plot_signature(matrix, details, frames, out / "model_signature_monte_carlo.png", args.dpi, fnt, model_dir=model, focus="monte"))
     stability = read_table(reviewer / "marker_stability" / "bootstrap_selection_frequencies.csv")
     made.append(plot_stability_bars(stability, out / "bootstrap_selection_frequencies.png", args.dpi, fnt))
     made.append(plot_stability_scatter(stability, out / "marker_stability.png", args.dpi, fnt))
@@ -1344,7 +1709,6 @@ def build_gallery(args):
     made.append(plot_cpg_manhattan(read_table(cpg), out / "cpg_manhattan_plot.png", args.dpi, fnt))
     q_cut, hyper, hypo, effect_on = run_cutoffs(run)
     made.append(plot_volcano(dmrs, out / "volcano_plot.png", args.dpi, fnt, q_cut, hyper, hypo, effect_on))
-    made.append(plot_tree(matrix, out / "rf_decision_tree_example.png", args.dpi, fnt))
     made.append(plot_cpg_locus(cpg, out / "dmr_cpg_profile.png", 2, args.gtf, args.sheet, args.bed_dir, args.dpi, fnt))
     for path in made:
         print(path)
@@ -1411,11 +1775,245 @@ def run_cutoffs(run):
     return q_cut, hyper, hypo, enabled
 
 
+def _chromosome_key(name):
+    text = re.sub(r"(?i)^chr", "", str(name))
+    match = re.match(r"(\d+)", text)
+    if match:
+        return (0, int(match.group(1)), text)
+    return (1, 0, text)
+
+
+def plot_load_overview(folder, dpi, fnt):
+    """Redraw the seven load-data overview figures in the selected style."""
+    folder = Path(folder)
+    sample_files = sorted(folder.glob("*_sample_summary.csv"))
+    if not sample_files:
+        print("No overview tables in", folder)
+        return
+    sample_path = sample_files[0]
+    prefix = sample_path.name.replace("_sample_summary.csv", "")
+    plot_dir = folder / f"{prefix}_plots"
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    samples = read_table(sample_path)
+    samples["group"] = samples["group"].astype(str)
+    groups = ordered_groups(samples["group"])
+    colours = {group: group_color(group, index) for index, group in enumerate(groups)}
+    handles = [mpl.patches.Patch(facecolor=colours[group], edgecolor="none", label=str(group)) for group in groups]
+
+    def raincloud(ycol, ylab, heading, filename):
+        fig, ax = plt.subplots(figsize=(6.8, 5.8), dpi=dpi, facecolor=C_BG)
+        fig.subplots_adjust(left=0.16, right=0.97, top=0.84, bottom=0.16)
+        title(fig, fnt, heading, y=0.97)
+        rng = np.random.default_rng(3)
+        series = []
+        y_hi = -np.inf
+        y_lo = np.inf
+        kde_lo = np.inf
+        kde_hi = -np.inf
+        for i, group in enumerate(groups):
+            vals = samples.loc[samples["group"] == group, ycol].to_numpy(dtype=float)
+            vals = vals[np.isfinite(vals)]
+            series.append(vals)
+            if vals.size == 0:
+                continue
+            col, fill = colours[group], group_fill(group, i)
+            span = max(float(np.ptp(vals)), 1.0)
+            grid = np.linspace(float(vals.min()) - 0.35 * span, float(vals.max()) + 0.35 * span, 180)
+            dens = kde_curve(vals, grid)
+            if dens.max() > 0:
+                shown = dens >= 0.05 * dens.max()
+                dens = np.where(shown, 0.34 * dens / dens.max(), 0.0)
+                ax.fill_betweenx(grid, i - dens, i + dens, facecolor=fill, edgecolor=col, lw=1.15, zorder=2)
+                if shown.any():
+                    kde_lo = min(kde_lo, float(grid[shown].min()))
+                    kde_hi = max(kde_hi, float(grid[shown].max()))
+            jitter = rng.uniform(-0.06, 0.06, len(vals))
+            ax.scatter(i + jitter, vals, s=38, color=col, edgecolor="white", linewidth=0.5, zorder=3)
+            mean = float(np.mean(vals))
+            sem = float(np.std(vals, ddof=1) / np.sqrt(len(vals))) if len(vals) > 1 else 0.0
+            ax.plot([i, i], [mean - 1.96 * sem, mean + 1.96 * sem], color=col, lw=1.4, zorder=4, solid_capstyle="round")
+            ax.scatter([i], [mean], s=54, marker="D", color=col, edgecolor="white", linewidth=0.7, zorder=5)
+            y_hi = max(y_hi, float(np.max(vals)))
+            y_lo = min(y_lo, float(np.min(vals)))
+        pairs = []
+        kw_note = None
+        if len(series) >= 2 and all(len(s) > 0 for s in series):
+            kw_p = float(kruskal(*series).pvalue)
+            kw_note = f"Kruskal–Wallis P = {kw_p:.3g}"
+            raw = []
+            which = []
+            for a in range(len(series)):
+                for b in range(a + 1, len(series)):
+                    raw.append(float(mannwhitneyu(series[a], series[b], alternative="two-sided").pvalue))
+                    which.append((a, b))
+            fdr = _bh(raw)
+            span = max(y_hi - y_lo, 1.0)
+            level = 0
+            for (a, b), q in zip(which, fdr):
+                if q >= 0.05:
+                    continue
+                yb = y_hi + (0.16 + 0.22 * level) * span
+                ax.plot([a, a, b, b], [yb - 0.04 * span, yb, yb, yb - 0.04 * span], color=C_INK, lw=0.9)
+                ax.text(
+                    (a + b) / 2, yb + 0.015 * span, f"FDR = {q:.3f}",
+                    fontproperties=fnt["sans"], fontsize=8.0, ha="center", va="bottom", color=C_INK,
+                )
+                level += 1
+                pairs.append(yb + 0.08 * span)
+        head = max(pairs) if pairs else y_hi
+        if np.isfinite(kde_hi):
+            head = max(head, kde_hi)
+            y_lo = min(y_lo, kde_lo)
+        pad = max(head - y_lo, 1.0)
+        ax.set_ylim(y_lo - 0.12 * pad, head + 0.18 * pad)
+        ax.set_xlim(-0.65, max(len(groups) - 0.35, 0.65))
+        ax.set_xticks(range(len(groups)))
+        ax.set_xticklabels(
+            [f"{group}\n(n = {len(series[i])})" for i, group in enumerate(groups)],
+            fontproperties=fnt["sans"],
+        )
+        ax.set_ylabel(ylab, fontproperties=fnt["sans_b"])
+        if kw_note:
+            ax.text(
+                1.0, 1.04, kw_note, transform=ax.transAxes, ha="right", va="bottom",
+                fontproperties=fnt["sans"], fontsize=9, color=C_MUTED, clip_on=False,
+            )
+        style_ax(ax, fnt)
+        ax.tick_params(length=0)
+        save_fig(fig, plot_dir / filename, dpi)
+
+    raincloud("mean_meth_pct", "Methylation (%)", "Mean methylation per sample", "mean_methylation.png")
+    raincloud("median_coverage", "Median coverage", "Median coverage per sample", "median_coverage.png")
+    raincloud("n_sites", "CpG sites", "CpG sites kept per sample", "sites_loaded.png")
+
+    fig, ax = plt.subplots(figsize=(7.2, 5.6), dpi=dpi, facecolor=C_BG)
+    fig.subplots_adjust(left=0.14, right=0.88, top=0.86, bottom=0.16)
+    title(fig, fnt, "Coverage and methylation")
+    x_cov = samples["median_coverage"].to_numpy(dtype=float)
+    y_meth = samples["mean_meth_pct"].to_numpy(dtype=float)
+    ok = np.isfinite(x_cov) & np.isfinite(y_meth)
+    _counts, _xe, _ye, image = ax.hist2d(x_cov[ok], y_meth[ok], bins=5, cmap="Blues")
+    colourbar = fig.colorbar(image, ax=ax, pad=0.02, fraction=0.046)
+    colourbar.set_label("Samples", fontproperties=fnt["sans"])
+    colourbar.ax.yaxis.label.set_size(9)
+    for tick in colourbar.ax.get_yticklabels():
+        tick.set_fontproperties(fnt["tick"])
+    ax.set_xlabel("Median coverage", fontproperties=fnt["sans_b"])
+    ax.set_ylabel("Mean methylation (%)", fontproperties=fnt["sans_b"])
+    style_ax(ax, fnt)
+    save_fig(fig, plot_dir / "coverage_vs_methylation.png", dpi)
+
+    chr_path = folder / f"{prefix}_chromosome_summary.csv"
+    if chr_path.exists():
+        chrom = read_table(chr_path)
+        chrom["chr"] = chrom["chr"].astype(str)
+        chrom["group"] = chrom["group"].astype(str)
+        totals = chrom.groupby("chr", as_index=False)["n_sites"].sum().sort_values("n_sites", ascending=False)
+        keep = totals["chr"].tolist()
+        if len(keep) > 40:
+            keep = keep[:12]
+        keep = sorted(keep, key=_chromosome_key)
+        per = chrom[chrom["chr"].isin(keep)].copy()
+
+        def chromosome_ridges(column, xlab, heading, filename):
+            fig, ax = plt.subplots(figsize=(7.8, 0.72 * len(keep) + 1.8), dpi=dpi, facecolor=C_BG)
+            fig.subplots_adjust(left=0.14, right=0.96, top=0.88, bottom=0.14)
+            title(fig, fnt, heading)
+            values = per[column].to_numpy(dtype=float)
+            values = values[np.isfinite(values)]
+            x_lo = float(np.nanpercentile(values, 2))
+            x_hi = float(np.nanpercentile(values, 98))
+            span = max(x_hi - x_lo, 1.0)
+            x_lo -= 0.28 * span
+            x_hi += 0.18 * span
+            grid = np.linspace(x_lo, x_hi, 200)
+            ax.set_xlim(x_lo, x_hi)
+            ax.set_ylim(-0.2, len(keep) - 0.02)
+            for row, chrom_name in enumerate(reversed(keep)):
+                base = float(row)
+                ax.axhline(base, color="#E2E2DE", lw=0.6, zorder=1)
+                for group in groups:
+                    vals = per.loc[(per["chr"] == chrom_name) & (per["group"] == group), column].to_numpy(dtype=float)
+                    vals = vals[np.isfinite(vals)]
+                    if vals.size == 0:
+                        continue
+                    dens = kde_curve(vals, grid)
+                    col = colours[group]
+                    if dens.max() > 0:
+                        dens = 0.82 * dens / dens.max()
+                        ax.fill_between(grid, base, base + dens, color=col, alpha=0.28, lw=0, zorder=2)
+                        ax.plot(grid, base + dens, color=col, lw=1.25, zorder=3)
+                    med = float(np.nanmedian(vals))
+                    ax.plot([med, med], [base, base + 0.16], color=col, lw=1.5, zorder=4)
+            ax.set_yticks(np.arange(len(keep)) + 0.32)
+            ax.set_yticklabels(list(reversed(keep)), fontproperties=fnt["tick"])
+            ax.set_xlabel(xlab, fontproperties=fnt["sans_b"])
+            ax.set_ylabel("Chromosome", fontproperties=fnt["sans_b"])
+            style_ax(ax, fnt)
+            legend(fig, handles, ncol=min(4, len(groups)))
+            save_fig(fig, plot_dir / filename, dpi)
+
+        chromosome_ridges("mean_meth_pct", "Methylation (%)", "Methylation by chromosome", "chromosome_methylation.png")
+        chromosome_ridges("median_coverage", "Median coverage", "Coverage by chromosome", "chromosome_coverage.png")
+
+    hist_path = folder / f"{prefix}_methylation_hist.csv"
+    if hist_path.exists():
+        hist = read_table(hist_path)
+        hist["group"] = hist["group"].astype(str)
+        fig, ax = plt.subplots(figsize=(7.8, 5.3), dpi=dpi, facecolor=C_BG)
+        fig.subplots_adjust(left=0.14, right=0.97, top=0.86, bottom=0.16)
+        title(fig, fnt, "Methylation across CpG sites")
+
+        def _smooth_counts(values, sigma=2.4):
+            values = np.asarray(values, dtype=float)
+            radius = int(3 * sigma)
+            x = np.arange(-radius, radius + 1)
+            kernel = np.exp(-0.5 * (x / sigma) ** 2)
+            kernel /= kernel.sum()
+            return np.convolve(values, kernel, mode="same")
+
+        if "sample" in hist.columns:
+            for group in groups:
+                part = hist[hist["group"] == group]
+                curves = []
+                for _, sub in part.groupby("sample"):
+                    sub = sub.sort_values("methylation_pct")
+                    ys = _smooth_counts(sub["n_sites"].to_numpy(dtype=float))
+                    curves.append(ys)
+                    ax.plot(sub["methylation_pct"], ys, color=colours[group], lw=0.7, alpha=0.18, zorder=2)
+                if curves:
+                    mean = np.mean(np.vstack(curves), axis=0)
+                    xs = np.arange(len(mean))
+                    ax.fill_between(xs, 0, mean, color=colours[group], alpha=0.16, lw=0, zorder=1)
+                    ax.plot(xs, mean, color=colours[group], lw=1.8, zorder=3)
+        else:
+            agg = hist.groupby(["group", "methylation_pct"], as_index=False)["n_sites"].sum()
+            for group in groups:
+                part = agg[agg["group"] == group].sort_values("methylation_pct")
+                ax.fill_between(part["methylation_pct"], 0, part["n_sites"], color=colours[group], alpha=0.2, lw=0)
+                ax.plot(part["methylation_pct"], part["n_sites"], color=colours[group], lw=1.7)
+        ax.set_xlabel("Methylation (%)", fontproperties=fnt["sans_b"])
+        ax.set_ylabel("CpG sites", fontproperties=fnt["sans_b"])
+        style_ax(ax, fnt, box=False)
+        legend(fig, handles, ncol=min(4, len(groups)))
+        save_fig(fig, plot_dir / "methylation_histogram.png", dpi)
+    print("Refreshed overview", plot_dir)
+
+
 def refresh_outputs(args):
     """Redraw the PNG files a finished run already knows about."""
+    apply_look(
+        getattr(args, "plot_style", "nature"),
+        getattr(args, "palette", "methylsense"),
+        getattr(args, "groups", ""),
+        getattr(args, "group_colors", ""),
+    )
     fnt = fonts()
     run = Path(args.run)
     dpi = args.dpi
+    if args.only == "overview":
+        plot_load_overview(run, dpi, fnt)
+        return
     if args.only != "reviewer":
         dmr_files = sorted(set(run.rglob("ALL_DMRs_complete_dataset_*.csv")))
         if args.only == "all":
@@ -1480,6 +2078,7 @@ def refresh_outputs(args):
             n_markers = model.name.replace("markers_", "")
             plot_effects(details, plot_home / f"dmr_barplot_{n_markers}markers.png", dpi, fnt)
             plot_raincloud(matrix, plot_home / f"group_methylation_summary_{n_markers}markers.png", dpi, fnt)
+            plot_group_markers(matrix, details, plot_home / f"group_methylation_markers_{n_markers}markers.png", dpi, fnt)
             plot_heatmap(matrix, details, plot_home / f"methylation_heatmap_{n_markers}markers.png", dpi, fnt)
             held = _first_dir(model, (
                 "predictions/tables",
@@ -1526,19 +2125,10 @@ def refresh_outputs(args):
                     print("Skipped curves for", model.name, exc)
                 if "Test set" in frames:
                     plot_probabilities(frames["Test set"], held_plots / "prediction_probabilities_barplot.png", dpi, fnt)
-                plot_signature(matrix, details, frames, plot_home / "model_signature.png", dpi, fnt, model_dir=model)
+                plot_signature(matrix, details, frames, plot_home / "model_signature.png", dpi, fnt, model_dir=model, focus="nested")
+                if frames.get("Monte Carlo CV") is not None:
+                    plot_signature(matrix, details, frames, plot_home / "model_signature_monte_carlo.png", dpi, fnt, model_dir=model, focus="monte")
                 plot_ridges(matrix, details, plot_home / "ridge_methylation.png", dpi, fnt)
-            if "Group" in matrix.columns and model.parent.name in ("rf", "ranger"):
-                if markers.parent.name == "windows_in_this_model":
-                    tree_dir = model / "random_forest" / "plots"
-                elif markers.name == "marker_window_coordinates":
-                    tree_dir = model / "plots" / "random_forest"
-                elif markers.parent.name == "results":
-                    tree_dir = model / "plots" / "forest"
-                else:
-                    tree_dir = model / "forest_plots" if (model / "forest_plots").is_dir() or not (model / "forest").is_dir() else model / "forest"
-                tree_dir.mkdir(parents=True, exist_ok=True)
-                plot_tree(matrix, tree_dir / "rf_decision_tree_example.png", dpi, fnt)
             print("Refreshed", model)
     if args.reviewer:
         reviewer = Path(args.reviewer)
@@ -1595,6 +2185,10 @@ def main():
     gallery.add_argument("--umap", required=True)
     gallery.add_argument("--out", required=True)
     gallery.add_argument("--dpi", type=int, default=220)
+    gallery.add_argument("--plot-style", default="nature")
+    gallery.add_argument("--palette", default="methylsense")
+    gallery.add_argument("--groups", default="")
+    gallery.add_argument("--group-colors", default="")
     refresh = sub.add_parser("refresh")
     refresh.add_argument("--run", required=True)
     refresh.add_argument("--sheet", default="")
@@ -1605,6 +2199,10 @@ def main():
     refresh.add_argument("--only", default="all", choices=["all", "overview", "reviewer"])
     refresh.add_argument("--dpi", type=int, default=300)
     refresh.add_argument("--cpg-top", type=int, default=20)
+    refresh.add_argument("--plot-style", default="nature")
+    refresh.add_argument("--palette", default="methylsense")
+    refresh.add_argument("--groups", default="")
+    refresh.add_argument("--group-colors", default="")
     args = parser.parse_args()
     if args.cmd == "gallery":
         build_gallery(args)

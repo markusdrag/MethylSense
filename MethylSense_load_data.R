@@ -8,8 +8,8 @@
 #          saved object against the raw files site by site.
 #
 # Author: Markus Hodal Drag
-# Version: 6.1.7
-# Release Date: 2026-12-13
+# Version: 6.1.8
+# Release Date: 2026-12-15
 # GitHub: https://github.com/markusdrag/MethylSense
 #
 # Citation:
@@ -22,8 +22,8 @@
 #
 # ================================================================================
 
-SCRIPT_VERSION <- "6.1.7"
-SCRIPT_DATE <- "2026-12-13"
+SCRIPT_VERSION <- "6.1.8"
+SCRIPT_DATE <- "2026-12-15"
 
 suppressPackageStartupMessages({
   library(optparse)
@@ -62,6 +62,16 @@ if (length(ver_hit) == 0L) {
   stop("Cannot find MethylSense_version.R next to this script or in the parent directory.")
 }
 source(normalizePath(ver_hit[1]))
+
+theme_candidates <- c(
+  file.path(script_dir_qs, "MethylSense_theme.R"),
+  file.path(script_dir_qs, "..", "MethylSense_theme.R")
+)
+theme_hit <- theme_candidates[file.exists(theme_candidates)]
+if (length(theme_hit) == 0L) {
+  stop("Cannot find MethylSense_theme.R next to this script or in the parent directory.")
+}
+source(normalizePath(theme_hit[1]))
 
 # ================================================================================
 # COMMAND LINE INTERFACE
@@ -190,6 +200,44 @@ option_list <- list(
       "unless --output_dir is set. Other load flags are ignored in this mode."
     ),
     metavar = "FILE"
+  ),
+  make_option("--produce_plots",
+    action = "store_true",
+    default = FALSE,
+    help = paste(
+      "While reading bedMethyl files, also write sample, chromosome, and",
+      "methylation-histogram tables and plots. Off by default."
+    )
+  ),
+  make_option("--plot_style",
+    type = "character",
+    default = "nature",
+    help = paste(
+      "Figure layout for both ggplot and Python: nature (default), paper, clean,",
+      "prism, bmj, or minimal. Legends sit under the plot."
+    )
+  ),
+  make_option("--palette",
+    type = "character",
+    default = "methylsense",
+    help = paste(
+      "Group colours for both ggplot and Python. methylsense is the default.",
+      "Other choices: journal, okabe-ito, nord, viridis, scarus, trigger, surgeon,",
+      "flame, picasso, emperor, garibaldi, trimma, cardinalfish, or a fishualize species name.",
+      "Hypermethylation stays red and hypomethylation stays blue."
+    )
+  ),
+  make_option("--plots_from_qs2_file",
+    type = "character",
+    default = NULL,
+    help = paste(
+      "Read an existing combined .qs2, split folder, or manifest.rds and write",
+      "the same overview tables and plots. Does not re-read bedMethyl files.",
+      "A combined file is unpacked whole. A split folder is read one sample at a time.",
+      "Pass --output_dir for the tables. --sample_sheet is optional and is used",
+      "only to name the groups."
+    ),
+    metavar = "FILE"
   )
 )
 
@@ -206,16 +254,26 @@ parser <- OptionParser(
     "Examples:\n",
     "  Rscript MethylSense_load_data.R --species 'Minipig' --sample_sheet samples.xlsx --bed_dir ./beds --output_dir ./processed\n",
     "  Rscript MethylSense_load_data.R --species 'Chicken' --sample_sheet samples.xlsx --bed_dir ./beds --output_dir ./processed --split_qs2\n",
-    "  Rscript MethylSense_load_data.R --split_existing ./processed/20261203_Chicken_n124_methylRaw.qs2"
+    "  Rscript MethylSense_load_data.R --split_existing ./processed/cohort_methylRaw.qs2\n",
+    "  Rscript MethylSense_load_data.R --plots_from_qs2_file ./processed/cohort_methylRaw.qs2 --output_dir ./overview --sample_sheet samples.csv\n",
+    "  Rscript MethylSense_load_data.R --species Chicken --sample_sheet samples.csv --bed_dir ./beds --output_dir ./processed --produce_plots"
   )
 )
 
 opt <- parse_args(parser)
+set_methylsense_plot_style(opt$plot_style)
+set_methylsense_palette(opt$palette)
+methylsense_configure_plots(script_dir_qs, "auto")
 if (isTRUE(opt$keep_first)) opt$write_nond <- TRUE
 if (is.null(opt$split_qs2)) opt$split_qs2 <- FALSE
+plots_from_saved <- !is.null(opt$plots_from_qs2_file) && nzchar(opt$plots_from_qs2_file)
+if (is.null(opt$produce_plots)) opt$produce_plots <- FALSE
 
 # Standalone conversion of an existing combined qs2 into a split folder.
 if (!is.null(opt$split_existing) && nzchar(opt$split_existing)) {
+  if (plots_from_saved) {
+    stop("\nError: use either --plots_from_qs2_file or --split_existing.\n", call. = FALSE)
+  }
   qs_path <- opt$split_existing
   if (!file.exists(qs_path)) {
     stop("\nError: --split_existing file not found: ", qs_path, "\n", call. = FALSE)
@@ -234,8 +292,8 @@ if (!is.null(opt$split_existing) && nzchar(opt$split_existing)) {
   quit(save = "no", status = 0)
 }
 
-if (is.null(opt$species) || is.null(opt$sample_sheet) ||
-  is.null(opt$bed_dir) || is.null(opt$output_dir)) {
+if (!plots_from_saved && (is.null(opt$species) || is.null(opt$sample_sheet) ||
+  is.null(opt$bed_dir) || is.null(opt$output_dir))) {
   print_help(parser)
   stop("\nError: Missing required arguments.\n", call. = FALSE)
 }
@@ -301,6 +359,371 @@ filter_samples_by_mapq <- function(sheet, mapq_column = NULL, min_mapq = NULL) {
   }
 
   sheet_filtered
+}
+
+# One sample in memory becomes three small summaries. CpGs are not stacked
+# across samples. The histogram is 101 bins, one count per methylation percent.
+summarise_loaded_cpgs <- function(df) {
+  if (is.null(df) || nrow(df) < 1L) {
+    stop("summarise_loaded_cpgs: sample has no CpG rows")
+  }
+  chr <- as.character(df$chr)
+  cov <- as.numeric(df$coverage)
+  num_cs <- as.numeric(df$numCs)
+  plus <- df$strand == "+"
+  cov_sum <- sum(cov)
+  meth <- ifelse(cov > 0, 100 * num_cs / cov, NA_real_)
+  bin <- floor(meth)
+  bin[!is.finite(bin)] <- NA_real_
+  bin <- pmin(100, pmax(0, bin))
+  hist <- tabulate(bin[!is.na(bin)] + 1L, nbins = 101L)
+  sample <- data.table(
+    n_sites = length(cov),
+    median_coverage = median(cov),
+    pct_sites_cov5 = round(100 * mean(cov >= 5), 3),
+    pct_plus_strand = round(100 * mean(plus), 3),
+    sum_coverage = cov_sum,
+    sum_numCs = sum(num_cs),
+    mean_meth_pct = if (cov_sum > 0) round(100 * sum(num_cs) / cov_sum, 3) else NA_real_
+  )
+  by_chr <- data.table(chr = chr, coverage = cov, numCs = num_cs)[, .(
+    n_sites = .N,
+    median_coverage = median(coverage),
+    sum_coverage = sum(coverage),
+    sum_numCs = sum(numCs)
+  ), by = chr]
+  by_chr[, mean_meth_pct := ifelse(sum_coverage > 0, round(100 * sum_numCs / sum_coverage, 3), NA_real_)]
+  list(sample = sample, chr = by_chr, hist = as.integer(hist))
+}
+
+overview_group_labels <- function(sample_ids, treatment, sheet) {
+  treatment <- suppressWarnings(as.integer(treatment))
+  group <- ifelse(is.na(treatment), "NA", paste0("treatment ", treatment))
+  if (is.null(sheet) || !"ID" %in% names(sheet)) {
+    return(group)
+  }
+  idx <- match(as.character(sample_ids), as.character(sheet$ID))
+  label_col <- if ("Infection" %in% names(sheet)) "Infection" else NULL
+  if (is.null(label_col)) {
+    return(group)
+  }
+  lab <- trimws(as.character(sheet[[label_col]][idx]))
+  use <- !is.na(idx) & !is.na(lab) & nzchar(lab) & !toupper(lab) %in% "NA"
+  group[use] <- lab[use]
+  unmatched <- sum(is.na(idx))
+  if (unmatched > 0L) {
+    cat("  Note:", unmatched, "sample ID(s) are not in the sample sheet. Those keep the treatment code as the group name.\n")
+  }
+  group
+}
+
+order_chromosomes <- function(x) {
+  key <- gsub("^chr", "", as.character(x), ignore.case = TRUE)
+  num <- suppressWarnings(as.numeric(gsub("[^0-9].*$", "", key)))
+  x[order(is.na(num), num, key)]
+}
+
+read_optional_sample_sheet <- function(path, species = NULL) {
+  if (is.null(path) || !nzchar(path)) {
+    return(NULL)
+  }
+  if (!file.exists(path)) {
+    stop("Sample sheet not found: ", path, call. = FALSE)
+  }
+  sheet <- if (grepl("\\.csv$", path, ignore.case = TRUE)) {
+    read.csv(path, stringsAsFactors = FALSE, check.names = FALSE, colClasses = "character")
+  } else {
+    as.data.frame(readxl::read_xlsx(path, col_types = "text"))
+  }
+  if (!is.null(species) && nzchar(species) && "Species" %in% names(sheet)) {
+    sheet <- sheet[!is.na(sheet$Species) & sheet$Species == species, , drop = FALSE]
+  }
+  sheet
+}
+
+write_qs2_overview <- function(pieces, sample_ids, treatment, sheet, output_dir, file_prefix) {
+  if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
+  groups <- overview_group_labels(sample_ids, treatment, sheet)
+  sample_dt <- rbindlist(lapply(seq_along(pieces), function(i) {
+    row <- data.table::copy(pieces[[i]]$sample)
+    row[, sample := sample_ids[[i]]]
+    row[, group := groups[[i]]]
+    row[, treatment := suppressWarnings(as.integer(treatment[[i]]))]
+    row
+  }))
+  data.table::setcolorder(sample_dt, c("sample", "group", "treatment", "n_sites", "median_coverage", "pct_sites_cov5", "pct_plus_strand", "mean_meth_pct", "sum_coverage", "sum_numCs"))
+  chr_dt <- rbindlist(lapply(seq_along(pieces), function(i) {
+    rows <- data.table::copy(pieces[[i]]$chr)
+    rows[, sample := sample_ids[[i]]]
+    rows[, group := groups[[i]]]
+    rows
+  }))
+  data.table::setcolorder(chr_dt, c("sample", "group", "chr", "n_sites", "median_coverage", "mean_meth_pct", "sum_coverage", "sum_numCs"))
+  hist_dt <- rbindlist(lapply(seq_along(pieces), function(i) {
+    data.table(
+      sample = sample_ids[[i]],
+      group = groups[[i]],
+      methylation_pct = 0:100,
+      n_sites = pieces[[i]]$hist
+    )
+  }))
+  sample_file <- file.path(output_dir, paste0(file_prefix, "_sample_summary.csv"))
+  chr_file <- file.path(output_dir, paste0(file_prefix, "_chromosome_summary.csv"))
+  hist_file <- file.path(output_dir, paste0(file_prefix, "_methylation_hist.csv"))
+  note_file <- file.path(output_dir, paste0(file_prefix, "_overview.txt"))
+  fwrite(sample_dt, sample_file)
+  fwrite(chr_dt, chr_file)
+  fwrite(hist_dt, hist_file)
+  writeLines(c(
+    "MethylSense overview of a saved methylation object",
+    "",
+    "These tables were summarised from the methylation object, one sample at a time.",
+    "CpGs are not stacked across samples.",
+    "Mean methylation is coverage-weighted: 100 * sum of methylated reads / sum of coverage.",
+    "The histogram counts CpG sites in each integer methylation percent from 0 to 100.",
+    "This is not the bedMethyl load QC. Column 11, swapped counts, and duplicate-row checks need the original bedMethyl files.",
+    "",
+    paste0("Sample table:     ", basename(sample_file)),
+    paste0("Chromosome table: ", basename(chr_file)),
+    paste0("Histogram table:  ", basename(hist_file))
+  ), note_file)
+  plot_dir <- file.path(output_dir, paste0(file_prefix, "_plots"))
+  if (!requireNamespace("ggplot2", quietly = TRUE)) {
+    stop(
+      "Overview tables are written in ", output_dir,
+      ". Install ggplot2 to draw the plots.",
+      call. = FALSE
+    )
+  }
+  dir.create(plot_dir, recursive = TRUE, showWarnings = FALSE)
+  write_qs2_overview_plots(sample_dt, chr_dt, hist_dt, plot_dir)
+  cat("Sample table:      ", basename(sample_file), "\n")
+  cat("Chromosome table:  ", basename(chr_file), "\n")
+  cat("Histogram table:   ", basename(hist_file), "\n")
+  cat("Overview note:     ", basename(note_file), "\n")
+  cat("Plots:             ", plot_dir, "\n")
+  invisible(list(sample = sample_dt, chr = chr_dt, hist = hist_dt, plot_dir = plot_dir))
+}
+
+write_qs2_overview_plots <- function(sample_dt, chr_dt, hist_dt, plot_dir) {
+  sample_dt <- data.table::copy(sample_dt)
+  sample_dt[, sample := factor(sample, levels = unique(as.character(sample)))]
+  group_levels <- unique(as.character(sample_dt$group))
+  group_rank <- function(name) {
+    low <- tolower(name)
+    if (grepl("control|healthy|ctrl", low)) 1L
+    else if (grepl("suspect", low)) 2L
+    else if (grepl("infect|case|asper", low)) 3L
+    else 4L
+  }
+  group_levels <- group_levels[order(vapply(group_levels, group_rank, integer(1)), group_levels)]
+  group_cols <- methylsense_group_colours(group_levels)
+  methylsense_remember_groups(group_levels, group_cols)
+  page_bg <- if (identical(methylsense_plot_style(), "paper")) "#FAFAF8" else "white"
+  save_rain <- function(y, ylab, title, filename) {
+    plot_df <- sample_dt[, c("sample", "group", y), with = FALSE]
+    data.table::setnames(plot_df, y, "value")
+    plot_df[, group := factor(as.character(group), levels = group_levels)]
+    kw_p <- stats::kruskal.test(plot_df$value, plot_df$group)$p.value
+    pair_mat <- stats::pairwise.wilcox.test(
+      plot_df$value, plot_df$group, p.adjust.method = "BH", exact = FALSE
+    )$p.value
+    y_max <- max(plot_df$value, na.rm = TRUE)
+    y_span <- max(diff(range(plot_df$value, na.rm = TRUE)), 1)
+    gnames <- levels(plot_df$group)
+    brackets <- data.frame(x = numeric(), xend = numeric(), y = numeric(), label = character())
+    if (!is.null(pair_mat)) {
+      level <- 0L
+      for (i in seq_len(nrow(pair_mat))) {
+        for (j in seq_len(ncol(pair_mat))) {
+          q <- pair_mat[i, j]
+          if (is.na(q) || q >= 0.05) next
+          a <- match(colnames(pair_mat)[j], gnames)
+          b <- match(rownames(pair_mat)[i], gnames)
+          if (is.na(a) || is.na(b)) next
+          yb <- y_max + (0.18 + 0.28 * level) * y_span
+          brackets <- rbind(brackets, data.frame(
+            x = a, xend = b, y = yb, label = sprintf("FDR = %.3f", q)
+          ))
+          level <- level + 1L
+        }
+      }
+    }
+    rain_subtitle <- sprintf("Kruskal–Wallis P = %.3g", kw_p)
+    p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = group, y = value, fill = group)) +
+      ggplot2::geom_violin(scale = "width", trim = TRUE, alpha = 0.55, colour = NA) +
+      ggplot2::geom_jitter(ggplot2::aes(colour = group), width = 0.08, height = 0, size = 2.1, alpha = 0.9) +
+      ggplot2::stat_summary(fun = mean, geom = "point", shape = 18, size = 3.4, colour = "#161618") +
+      ggplot2::scale_fill_manual(values = group_cols, drop = FALSE) +
+      ggplot2::scale_colour_manual(values = group_cols, drop = FALSE, guide = "none") +
+      ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.08, 0.22))) +
+      ggplot2::labs(
+        title = title,
+        subtitle = rain_subtitle,
+        x = NULL, y = ylab, fill = "Group"
+      ) +
+      theme_methylsense()
+    if (nrow(brackets) > 0) {
+      p <- p +
+        ggplot2::geom_segment(
+          data = brackets,
+          ggplot2::aes(x = x, xend = x, y = y - 0.05 * y_span, yend = y),
+          inherit.aes = FALSE, linewidth = 0.4
+        ) +
+        ggplot2::geom_segment(
+          data = brackets,
+          ggplot2::aes(x = x, xend = xend, y = y, yend = y),
+          inherit.aes = FALSE, linewidth = 0.4
+        ) +
+        ggplot2::geom_segment(
+          data = brackets,
+          ggplot2::aes(x = xend, xend = xend, y = y, yend = y - 0.05 * y_span),
+          inherit.aes = FALSE, linewidth = 0.4
+        ) +
+        ggplot2::geom_text(
+          data = brackets,
+          ggplot2::aes(x = (x + xend) / 2, y = y, label = label),
+          inherit.aes = FALSE, vjust = -0.4, size = 3
+        )
+    }
+    ggplot2::ggsave(file.path(plot_dir, filename), p, width = 7.2, height = 5.8, dpi = 300, bg = page_bg)
+  }
+  save_rain("mean_meth_pct", "Methylation (%)", "Mean methylation per sample", "mean_methylation.png")
+  save_rain("median_coverage", "Median coverage", "Median coverage per sample", "median_coverage.png")
+  save_rain("n_sites", "CpG sites", "CpG sites kept per sample", "sites_loaded.png")
+  p_hist <- ggplot2::ggplot(sample_dt, ggplot2::aes(x = median_coverage, y = mean_meth_pct)) +
+    ggplot2::geom_bin2d(bins = 5) +
+    ggplot2::scale_fill_gradient(low = "#DEE7F2", high = "#1F4E79", na.value = NA) +
+    ggplot2::labs(
+      title = "Coverage and methylation",
+      x = "Median coverage", y = "Mean methylation (%)", fill = "Samples"
+    ) +
+    theme_methylsense()
+  ggplot2::ggsave(file.path(plot_dir, "coverage_vs_methylation.png"), p_hist, width = 7.4, height = 5.6, dpi = 300, bg = page_bg)
+
+  chr_group <- chr_dt[, .(
+    n_sites = sum(n_sites),
+    sum_coverage = sum(sum_coverage),
+    sum_numCs = sum(sum_numCs),
+    median_coverage = median(median_coverage)
+  ), by = .(group, chr)]
+  chr_group[, mean_meth_pct := ifelse(sum_coverage > 0, round(100 * sum_numCs / sum_coverage, 3), NA_real_)]
+  chr_keep <- unique(chr_group$chr)
+  chr_note <- "Every chromosome."
+  if (length(chr_keep) > 40L) {
+    totals <- chr_dt[, .(n = sum(n_sites)), by = chr][order(-n)]
+    chr_keep <- totals$chr[seq_len(min(24L, nrow(totals)))]
+    chr_note <- "24 chromosomes with the most CpGs. The table has every chromosome."
+  }
+  chr_keep <- order_chromosomes(chr_keep)
+  chr_group <- chr_group[chr %in% chr_keep]
+  chr_sample <- chr_dt[chr %in% chr_keep]
+  chr_sample[, chr := factor(chr, levels = chr_keep)]
+  chr_sample[, group := factor(as.character(group), levels = group_levels)]
+  p_chr_meth <- ggplot2::ggplot(chr_sample, ggplot2::aes(x = chr, y = mean_meth_pct, fill = group)) +
+    ggplot2::geom_violin(position = ggplot2::position_dodge(width = 0.8), scale = "width", trim = FALSE, alpha = 0.55, colour = NA) +
+    ggplot2::geom_jitter(ggplot2::aes(colour = group), position = ggplot2::position_jitterdodge(dodge.width = 0.8, jitter.width = 0.12), size = 1.3, alpha = 0.75) +
+    ggplot2::scale_fill_manual(values = group_cols, drop = FALSE) +
+    ggplot2::scale_colour_manual(values = group_cols, drop = FALSE, guide = "none") +
+    ggplot2::labs(
+      title = "Methylation by chromosome",
+      subtitle = chr_note,
+      x = "Chromosome", y = "Methylation (%)", fill = "Group"
+    ) +
+    theme_methylsense()
+  ggplot2::ggsave(file.path(plot_dir, "chromosome_methylation.png"), p_chr_meth, width = max(8, 0.7 * length(chr_keep) + 2), height = 5.8, dpi = 300, bg = page_bg)
+  p_chr_cov <- ggplot2::ggplot(chr_sample, ggplot2::aes(x = chr, y = median_coverage, fill = group)) +
+    ggplot2::geom_violin(position = ggplot2::position_dodge(width = 0.8), scale = "width", trim = FALSE, alpha = 0.55, colour = NA) +
+    ggplot2::geom_jitter(ggplot2::aes(colour = group), position = ggplot2::position_jitterdodge(dodge.width = 0.8, jitter.width = 0.12), size = 1.3, alpha = 0.75) +
+    ggplot2::scale_fill_manual(values = group_cols, drop = FALSE) +
+    ggplot2::scale_colour_manual(values = group_cols, drop = FALSE, guide = "none") +
+    ggplot2::labs(
+      title = "Coverage by chromosome",
+      subtitle = chr_note,
+      x = "Chromosome", y = "Median coverage", fill = "Group"
+    ) +
+    theme_methylsense()
+  ggplot2::ggsave(file.path(plot_dir, "chromosome_coverage.png"), p_chr_cov, width = max(8, 0.7 * length(chr_keep) + 2), height = 5.8, dpi = 300, bg = page_bg)
+
+  hist_dt[, group := factor(as.character(group), levels = group_levels)]
+  hist_mean <- hist_dt[, .(n_sites = mean(n_sites)), by = .(group, methylation_pct)]
+  p_hist <- ggplot2::ggplot(hist_dt, ggplot2::aes(x = methylation_pct, y = n_sites, group = sample, colour = group)) +
+    ggplot2::geom_line(linewidth = 0.3, alpha = 0.28) +
+    ggplot2::geom_line(data = hist_mean, ggplot2::aes(group = group), linewidth = 1.0, alpha = 1) +
+    ggplot2::scale_colour_manual(values = group_cols, drop = FALSE) +
+    ggplot2::labs(title = "Methylation across CpG sites", x = "Methylation (%)", y = "CpG sites", colour = "Group") +
+    theme_methylsense()
+  ggplot2::ggsave(file.path(plot_dir, "methylation_histogram.png"), p_hist, width = 8, height = 5.6, dpi = 300, bg = page_bg)
+  overview_dir <- dirname(plot_dir)
+  if (methylsense_refresh_plots(overview_dir, only = "overview")) {
+    cat("Python redraw:    ", plot_dir, "\n")
+  }
+  invisible(plot_dir)
+}
+
+run_plots_from_qs2_file <- function(path, output_dir, sample_sheet_path = NULL, species = NULL) {
+  if (is.null(output_dir) || !nzchar(output_dir)) {
+    stop("--plots_from_qs2_file needs --output_dir.", call. = FALSE)
+  }
+  if (!file.exists(path) && !dir.exists(path)) {
+    stop("--plots_from_qs2_file path not found: ", path, call. = FALSE)
+  }
+  sheet <- read_optional_sample_sheet(sample_sheet_path, species)
+  cat("\nMethylSense overview from a saved methylation object\n")
+  cat("Loader ", SCRIPT_VERSION, " (", SCRIPT_DATE, ")\n", sep = "")
+  cat("Input:  ", path, "\n")
+  cat("Output: ", output_dir, "\n\n")
+  if (is_methylsense_split_manifest(path)) {
+    cat("Reading one sample at a time from the split folder.\n")
+    man <- read_methylsense_manifest(path)
+    n <- length(man$sample_id)
+    pieces <- vector("list", n)
+    for (i in seq_len(n)) {
+      if (i %% 20L == 0L || i == n) cat("  Sample", i, "of", n, "\n")
+      obj <- read_methylsense_sample(man, i)
+      pieces[[i]] <- summarise_loaded_cpgs(getData(obj))
+      rm(obj)
+      if (i %% 5L == 0L) invisible(gc(verbose = FALSE))
+    }
+    ids <- as.character(man$sample_id)
+    treatment <- man$treatment
+    stem <- basename(normalizePath(if (dir.exists(path)) path else dirname(path), mustWork = TRUE))
+  } else {
+    cat("This is a combined methylation file. The whole object is unpacked first.\n")
+    cat("When that does not fit in memory, convert it with --split_existing and pass the split folder to --plots_from_qs2_file.\n\n")
+    meth <- read_methylsense_qs(path)
+    if (methods::is(meth, "methylRaw")) {
+      ids <- as.character(getSampleID(meth))
+      treatment <- NA_integer_
+      pieces <- list(summarise_loaded_cpgs(getData(meth)))
+    } else if (methods::is(meth, "methylRawList")) {
+      n <- length(meth)
+      ids <- as.character(getSampleID(meth))
+      treatment <- getTreatment(meth)
+      pieces <- vector("list", n)
+      for (i in seq_len(n)) {
+        if (i %% 20L == 0L || i == n) cat("  Sample", i, "of", n, "\n")
+        pieces[[i]] <- summarise_loaded_cpgs(getData(meth[[i]]))
+      }
+    } else {
+      stop("--plots_from_qs2_file expected a methylRawList in ", path, call. = FALSE)
+    }
+    rm(meth)
+    invisible(gc(verbose = FALSE))
+    stem <- sub("\\.(qs2|qs)$", "", basename(path), ignore.case = TRUE)
+  }
+  write_qs2_overview(pieces, ids, treatment, sheet, output_dir, stem)
+  cat("\nOverview complete.\n")
+}
+
+if (plots_from_saved) {
+  run_plots_from_qs2_file(
+    opt$plots_from_qs2_file,
+    opt$output_dir,
+    opt$sample_sheet,
+    opt$species
+  )
+  quit(save = "no", status = 0)
 }
 
 # ================================================================================
@@ -547,6 +970,11 @@ cat(
   ),
   "\n"
 )
+cat(
+  "  Overview plots:     ",
+  ifelse(isTRUE(opt$produce_plots), "On (--produce_plots)", "Off"),
+  "\n"
+)
 if (opt$force_convert) {
   cat("  Note: --force_convert is ignored. Version 6.1.0 reads bedMethyl files directly.\n")
 }
@@ -787,7 +1215,7 @@ build_sample <- function(i) {
           if (cov_sum > 0) round(100 * sum(as.numeric(df$numCs)) / cov_sum, 3) else NA_real_
         }
       )
-      list(status = "OK", obj = obj, qc = qc)
+      list(status = "OK", obj = obj, qc = qc, overview = if (isTRUE(opt$produce_plots)) summarise_loaded_cpgs(df) else NULL)
     },
     error = function(e) list(status = "ERROR", sample = sample_id, file = path, msg = conditionMessage(e))
   )
@@ -807,6 +1235,7 @@ if (any(failed)) {
 }
 
 build_qc <- rbindlist(lapply(built, `[[`, "qc"))
+overview_pieces <- if (isTRUE(opt$produce_plots)) lapply(built, `[[`, "overview") else NULL
 objs <- lapply(built, `[[`, "obj")
 rm(built)
 invisible(gc())
@@ -871,6 +1300,20 @@ file_prefix <- paste0(today, "_", gsub(" ", "_", opt$species))
 expected_ids <- sheet$ID
 expected_treatment <- as.integer(sheet$treatMethylkit)
 split_mode <- isTRUE(opt$split_qs2)
+overview_written <- FALSE
+if (isTRUE(opt$produce_plots)) {
+  cat("Writing overview tables and plots from the loaded samples...\n")
+  write_qs2_overview(
+    pieces = overview_pieces,
+    sample_ids = as.character(sheet$ID),
+    treatment = sheet$treatMethylkit,
+    sheet = sheet,
+    output_dir = opt$output_dir,
+    file_prefix = file_prefix
+  )
+  overview_written <- TRUE
+  cat("\n")
+}
 
 if (split_mode) {
   outfile <- file.path(
@@ -1161,6 +1604,7 @@ writeLines(c(
     }
   ),
   paste0("Load QC:                ", ifelse(any(qc$qc_status == "WARN"), "PASS with warnings", "PASS")),
+  paste0("Overview plots:         ", ifelse(overview_written, "written", "not requested")),
   paste0("Output file:            ", basename(final_outfile)),
   paste0("QC report:              ", basename(qc_txt)),
   "================================================================================",
