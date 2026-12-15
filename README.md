@@ -21,11 +21,11 @@
 > [!NOTE]
 > **Low-memory runs, plot styles and palettes**
 >
-> A heavy Nanopore methylation sequencing run can stay on a workstation or a laptop. The DMR test and the models match a normal run.
+> A heavy Nanopore methylation sequencing run can now be analysed on a standard workstation or even a laptop with 16 GB RAM! Moreover, we've added several new plotting options for professional and publication-ready plots. You can also colour the groups with a species name from the [fishualize](https://github.com/nschiett/fishualize) package.
 >
 > - **64 GB RAM and up** (workstations, fat laptops): keep one combined `.qs2` and run analysis with `--low_memory TRUE`. Peak RAM in benchmarking was about 41–47 GB.
 > - **About 16 GB RAM** (typical laptops, small Slurm jobs): convert the combined `.qs2` with `--split_existing`, then pass the split folder to analysis with `--low_memory TRUE`. Samples are read one at a time.
-> - **Plot styles and palettes.** Set the plot style with `--plot_style`, for example nature, BMJ, prism or minimal, and the colour palette with `--palette`, for example methylsense, okabe-ito, viridis or nord. See each one in [Example figures](#example-figures).
+> - **Plot styles and palettes.** Set the plot style with `--plot_style`, for example nature, BMJ, prism or minimal, and the colour palette with `--palette`, for example methylsense, okabe-ito, viridis or nord, or a species name from the [fishualize](https://github.com/nschiett/fishualize) package. See each one in [Example figures](#example-figures).
 >
 > Copy-paste commands for the low-memory run: [Step 2b: Low-memory mode on laptops and workstations](#step-2b-low-memory-mode-on-laptops-and-workstations).
 
